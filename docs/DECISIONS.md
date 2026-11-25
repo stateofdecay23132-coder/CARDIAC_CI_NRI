@@ -224,5 +224,18 @@ Result: On 37 local ACDC patients (`results/clinical/cohort_audit/CLINICAL_AUDIT
 diagnosis achieves **94.6% accuracy (35/37, Macro-F1 = 0.914, HCM F1 = 1.000)** with physiologically accurate
 max wall thickness (HCM 15.7 ± 2.4 mm vs DCM 8.0 ± 0.6 mm) and regional akinesia (MINF 35.8%).
 
+## D-023: Full 100-Patient (5-Class) End-to-End 4x Accelerated Zero-Label Clinical Validation (Kaggle GPU)
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: Prove true clinical utility across all 5 ACDC disease classes (`NOR, MINF, DCM, HCM, RV`) with zero
+manual labels at test time and 4x k-t k-space acceleration.
+Result (`results/clinical/cohort_audit_100/CLINICAL_AUDIT.md`, `results/clinical/e2e_4x_100patients/CLINICAL_E2E.md`):
+  * 100-patient 5-class LOPO diagnosis: **96.0% accuracy (96/100), Macro-F1 = 0.960** (HCM 20/20, NOR 20/20, RV 19/20, MINF 19/20, DCM 18/20).
+  * Zero-label U-Net (trained on 85 patients, tested on 15 strictly held-out patients — 3 per disease):
+    LV Dice ED **0.963**, MYO **0.879**, RV **0.930**, LV |EF err| **3.06 pp**.
+  * End-to-end 4x k-t system (`kt4x_gd_pocs_4d_fusion`): rescues RV Dice from 0.787 (zero-filled) -> **0.921** (+0.134)
+    and MYO Dice from 0.777 -> **0.868** (+0.091); achieves the **lowest myocardial mass conservation error (4.41% CV)**
+    and **smoother LV volume curves (0.0397)** than full 1x 2D U-Net (5.31% CV, 0.0420 roughness), while matching full
+    1x 5-class automated diagnosis accuracy (**13/15 = 87%**) at 4x faster acquisition and zero manual labels.
+
 
 

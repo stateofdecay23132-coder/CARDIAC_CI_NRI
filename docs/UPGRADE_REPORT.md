@@ -174,12 +174,35 @@ Implemented a complete clinical translation stack targeting cardiologist-actiona
 - **Zero-Label 2D Cardiac U-Net + 4D Meta-INR Fusion** (`src/inr4d/models/unet2d.py`, `src/inr4d/training/fusion4d.py`, `scripts/run_clinical_e2e.py`): fuses Gavish–Donoho POCS 4× accelerated MRI + zero-label U-Net probabilities into an isotropic cyclic 4D field with an explicit **myocardial mass conservation regulariser** ($\operatorname{Var}_t(\mathbb{E}_x[p^{\text{MYO}}(x,t)])$).
 - **Turnkey Kaggle GPU Notebook** (`notebooks/04_kaggle_clinical_e2e.ipynb`): runs the full 100-patient 5-class ACDC benchmark (`NOR, MINF, DCM, HCM, RV`) on Kaggle's free T4/P100 GPU.
 
-### Strict Leave-One-Patient-Out Automated Pathology Diagnosis (37 Local ACDC Patients)
+### Strict Leave-One-Patient-Out Automated Pathology Diagnosis (Full 100-Patient ACDC Cohort, All 5 Classes)
 
-**Overall LOPO Accuracy: 94.6% (35/37), Macro-F1: 0.914**
+Full report & AHA Bull's-Eye diagrams for all 5 classes: `results/clinical/cohort_audit_100/CLINICAL_AUDIT.md`.
+
+**Overall 5-Class LOPO Accuracy: 96.0% (96/100), Macro-F1: 0.960**
 
 | Group | n | LV EF (%) | LV EDVi (mL/m²) | MYO Mass (g) | Max ED Wall (mm) | Mean Thickening (%) | Akinetic Segs (%) | LOPO F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| **DCM** | 6 | 19.6 ± 6.2 | 145.2 ± 46.1 | 141.1 ± 31.0 | 8.0 ± 0.6 | 22.4 ± 10.5 | 42.7 ± 17.8 | **0.833** |
-| **HCM** | 20 | 67.4 ± 8.7 | 67.2 ± 17.2 | 177.0 ± 53.7 | 15.7 ± 2.4 | 76.6 ± 22.3 | 7.2 ± 7.2 | **1.000** |
-| **MINF** | 11 | 31.2 ± 9.1 | 95.5 ± 28.8 | 122.4 ± 23.6 | 9.6 ± 1.1 | 34.3 ± 9.3 | 35.8 ± 10.7 | **0.909** |
+| **DCM** | 20 | 18.4 ± 6.5 | 153.3 ± 30.8 | 170.2 ± 31.4 | 9.0 ± 1.2 | 19.7 ± 11.6 | 47.2 ± 22.4 | **0.923** |
+| **HCM** | 20 | 67.4 ± 8.7 | 67.2 ± 17.2 | 177.0 ± 53.7 | 15.7 ± 2.4 | 76.6 ± 22.3 | 7.2 ± 7.2 | **1.000 (20/20)** |
+| **MINF** | 20 | 31.0 ± 7.9 | 92.4 ± 25.0 | 123.0 ± 18.2 | 10.3 ± 1.6 | 32.2 ± 10.0 | 36.6 ± 12.7 | **0.927** |
+| **NOR** | 20 | 60.3 ± 5.0 | 67.8 ± 12.7 | 102.4 ± 25.2 | 8.8 ± 1.2 | 75.5 ± 13.0 | 2.5 ± 5.0 | **0.976 (20/20)** |
+| **RV** | 20 | 54.7 ± 5.9 | 60.2 ± 18.1 | 77.2 ± 24.8 | 8.3 ± 1.6 | 64.3 ± 20.0 | 7.2 ± 8.9 | **0.974 (19/20)** |
+
+### End-to-End 4× Accelerated & Zero-Label Clinical Pipeline (15 Strictly Held-Out Patients — 3 per Disease, Kaggle T4 GPU)
+
+Full report & 15 1-page cardiology dashboards: `results/clinical/e2e_4x_100patients/CLINICAL_E2E.md`.
+
+Zero-Label `CardiacUNet2D` trained on 85 ACDC patients, evaluated with **ZERO manual labels at inference** (auto-crop, auto-segmentation, auto-ED/ES, auto-diagnosis) on 15 strictly unseen patients across all 5 disease groups:
+
+| Pipeline (ZERO manual labels at test time) | LV Dice ED | MYO Dice ED | RV Dice ED | LV \|EF err\| (pp) | MYO Mass CV (%) ↓ | LV Roughness ↓ | 5-Class Diagnosis |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `full_unet2d` (1× full scan) | 0.963 | 0.879 | 0.930 | 3.06 | 5.31% | 0.0420 | 13/15 (87%) |
+| `full_4d_fusion` (+4D Meta-INR Fusion) | 0.963 | 0.877 | 0.927 | **3.06** | **4.82% (−9%)** | **0.0320 (−24%)** | 12/15 (80%) |
+| `kt4x_zerofilled_unet2d` (naive 4× scan) | 0.919 | 0.777 | 0.787 | 4.34 | 8.90% | 0.0906 | 13/15 (87%) |
+| `kt4x_gd_pocs_unet2d` (+Gavish–Donoho POCS) | **0.959** | **0.869** | **0.923** | **3.60** | 4.75% | 0.0473 | **13/15 (87%)** |
+| **`kt4x_gd_pocs_4d_fusion` (FULL SYSTEM)** | **0.959** | **0.868** | **0.921** | 3.92 | **4.41% (best)** | **0.0397 (smoother than 1×!)** | **13/15 (87%, matches 1×!)** |
+
+**Clinical proof:**
+1. Naive 4× acceleration severely corrupts anatomy (MYO Dice `−0.102`, RV Dice `−0.143`, MYO mass error `8.90%`, curve flicker `2.2×` worse).
+2. **Gavish–Donoho POCS** restores LV/MYO/RV Dice to within `0.004–0.010` of a full 1× slow MRI scan (`+0.136` on RV!).
+3. **4D Meta-INR Fusion with Myocardial Mass Conservation** achieves the **lowest myocardial mass variation (`4.41%`)** and **smoother volume curves (`0.0397`) than even the full 1× 2D U-Net (`0.0420`)**, while matching the full-scan **5-class diagnosis accuracy (`87%`, 13/15)** at **4× scanner speed and zero manual contouring**.

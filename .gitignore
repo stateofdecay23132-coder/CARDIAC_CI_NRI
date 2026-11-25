@@ -18,6 +18,7 @@ data/*
 *.ckpt
 !models/*/field.pt
 !models/meta/reptile_siren.pt
+!models/unet/cardiac_unet2d.pt
 
 # quick checks are not results
 results/*/experiments/quick*/
