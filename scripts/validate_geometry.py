@@ -56,6 +56,10 @@ def parse_args():
     p.add_argument("--device", default="auto", help="cpu / cuda / xpu / auto")
     p.add_argument("--train-steps", type=int, default=20000,
                    help="if the patient has no models/<patient>/field.pt yet: train it with this many steps")
+    p.add_argument("--z-scale", type=float, default=0.5,
+                   help="z_scale when training a new field (ignored when loading existing checkpoint)")
+    p.add_argument("--adaptive", action="store_true",
+                   help="also evaluate slice-adaptive GMM + papillary-muscle inclusion segmentation")
     return p.parse_args()
 
 
@@ -87,8 +91,8 @@ def main():
             print(f"no {ckpt}: training the final field on all frames ({a.train_steps} steps)")
             os.makedirs(os.path.dirname(ckpt), exist_ok=True)
         fa = SimpleNamespace(checkpoint=None if train_new else ckpt, threads=a.threads, width=256, layers=3,
-                             omega=30.0, time_scale=0.1, seed=0, device=a.device, steps=a.train_steps,
-                             batch=16384, lr=1e-4)
+                             omega=30.0, time_scale=0.1, z_scale=a.z_scale, seed=0, device=a.device,
+                             steps=a.train_steps, batch=16384, lr=1e-4)
         field, _ = R.get_field(fa, vol, norm, crop, os.path.dirname(ckpt))
         source = R.FieldSource(field, norm, rows, cols)
     else:
@@ -122,7 +126,7 @@ def main():
                       "EF_err": ef - gef}
         return row
 
-    def run(nz=None, thr=thr_med, roi="sdf", scanner=False):
+    def run(nz=None, thr=thr_med, roi="sdf", scanner=False, adaptive=False):
         vols = {k: {} for k in H3.CHAMBERS}
         overlap = {k: {} for k in H3.CHAMBERS}
         raw_components = {}
@@ -135,7 +139,10 @@ def main():
                 rr = {k: (H3.roi_interp(m, z) if roi == "sdf" else H3.roi_at(m, z)) for k, m in rois.items()}
             idx = [int(np.argmin(np.abs(z - s))) for s in range(D)]          # the scanner slices
             for k in H3.CHAMBERS:
-                m = H3.segment(v, rr[k], thr)
+                if adaptive:
+                    m = H3.segment_adaptive(v, rr[k], thr, chamber=k, include_papillary=True)
+                else:
+                    m = H3.segment(v, rr[k], thr)
                 raw_components[f"{k}_{'ED' if f == ed else 'ES'}"] = components((v > thr) & rr[k])
                 vols[k][f] = float(m.sum() * sx * sy * dz / 1000)
                 overlap[k]["ED" if f == ed else "ES"] = compare(m[:, :, idx], expert[k][f], spacing_scan)
@@ -144,6 +151,8 @@ def main():
     configs = [
         ("baseline: median-midpoint threshold, shape-interpolated ROI, 61 slices x 1.64 mm",
          dict(nz=61)),
+        ("adaptive: slice-wise GMM + papillary inclusion, shape-interpolated ROI, 61 slices x 1.64 mm",
+         dict(nz=61, adaptive=True)),
         ("threshold: mean-midpoint", dict(nz=61, thr=thr_mean)),
         ("threshold: median-midpoint - 0.05", dict(nz=61, thr=thr_med - 0.05)),
         ("threshold: median-midpoint + 0.05", dict(nz=61, thr=thr_med + 0.05)),

@@ -29,12 +29,19 @@ class Normaliser:
     num_frames: int
     vmin: float
     vmax: float
+    clip: bool = False
 
     @classmethod
-    def from_volume(cls, volume):
+    def from_volume(cls, volume, percentiles: tuple[float, float] | None = None, frames=None):
         data = np.asarray(volume.data)
+        ref = data if frames is None else data[..., np.asarray(frames, dtype=int)]
+        if percentiles is not None:
+            lo, hi = np.percentile(ref, percentiles)
+            vmin, vmax, clip = float(lo), float(hi), True
+        else:
+            vmin, vmax, clip = float(ref.min()), float(ref.max()), False
         return cls(tuple(data.shape[:3]), tuple(float(s) for s in volume.spacing),
-                   int(data.shape[3]), float(data.min()), float(data.max()))
+                   int(data.shape[3]), vmin, vmax, clip=clip)
 
     @property
     def scale(self) -> float:
@@ -59,7 +66,10 @@ class Normaliser:
     def intensity(self, x) -> np.ndarray:
         if self.vmax == self.vmin:
             return np.zeros_like(x, dtype=np.float32)
-        return (2.0 * (np.asarray(x, dtype=np.float32) - self.vmin) / (self.vmax - self.vmin) - 1.0)
+        out = 2.0 * (np.asarray(x, dtype=np.float32) - self.vmin) / (self.vmax - self.vmin) - 1.0
+        if self.clip:
+            out = np.clip(out, -1.0, 1.0)
+        return out
 
     def grid(self, rows, cols, slices, frames) -> np.ndarray:
         """Coordinates [len(rows), len(cols), len(slices), len(frames), 4] (float32).

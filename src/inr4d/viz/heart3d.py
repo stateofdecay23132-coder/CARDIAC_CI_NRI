@@ -157,6 +157,118 @@ def segment(vol3d, roi3d, thr):
     return lab == (1 + int(np.argmax(sizes)))
 
 
+def _gmm2_threshold(vals: np.ndarray, fallback: float, max_iter: int = 25) -> tuple[float, float]:
+    """Fit a 1D 2-component Gaussian mixture (dark tissue vs bright blood) via EM.
+
+    Returns (threshold, separation_in_stds). Falls back cleanly if unimodal or tiny.
+    """
+    x = np.asarray(vals, dtype=np.float64)
+    if x.size < 20 or float(np.std(x)) < 1e-6:
+        return float(fallback), 0.0
+    m0, m1 = float(np.percentile(x, 25)), float(np.percentile(x, 75))
+    if m1 - m0 < 1e-6:
+        return float(fallback), 0.0
+    s0 = s1 = max(float(np.std(x)) * 0.5, 1e-4)
+    w0 = w1 = 0.5
+    eps = 1e-8
+    for _ in range(max_iter):
+        p0 = w0 * np.exp(-0.5 * ((x - m0) / s0) ** 2) / (s0 + eps)
+        p1 = w1 * np.exp(-0.5 * ((x - m1) / s1) ** 2) / (s1 + eps)
+        denom = p0 + p1 + 1e-15
+        r1 = p1 / denom
+        r0 = 1.0 - r1
+        n0, n1 = float(r0.sum()), float(r1.sum())
+        if n0 < 3.0 or n1 < 3.0:
+            return float(fallback), 0.0
+        w0, w1 = n0 / x.size, n1 / x.size
+        m0_new = float((r0 * x).sum() / n0)
+        m1_new = float((r1 * x).sum() / n1)
+        s0 = max(float(np.sqrt(((r0 * (x - m0_new) ** 2).sum()) / n0)), 1e-3)
+        s1 = max(float(np.sqrt(((r1 * (x - m1_new) ** 2).sum()) / n1)), 1e-3)
+        if abs(m0_new - m0) + abs(m1_new - m1) < 1e-5:
+            m0, m1 = m0_new, m1_new
+            break
+        m0, m1 = m0_new, m1_new
+    if m0 > m1:
+        m0, m1, s0, s1, w0, w1 = m1, m0, s1, s0, w1, w0
+    sep = (m1 - m0) / max(0.5 * (s0 + s1), 1e-4)
+    # Equal-posterior intersection in [m0, m1]
+    grid = np.linspace(m0, m1, 128)
+    lp0 = np.log(max(w0, 1e-6)) - np.log(s0) - 0.5 * ((grid - m0) / s0) ** 2
+    lp1 = np.log(max(w1, 1e-6)) - np.log(s1) - 0.5 * ((grid - m1) / s1) ** 2
+    idx = int(np.argmin(np.abs(lp1 - lp0)))
+    return float(grid[idx]), float(sep)
+
+
+def segment_adaptive(
+    vol3d: np.ndarray,
+    roi3d: np.ndarray,
+    global_thr: float,
+    chamber: str = "LV",
+    include_papillary: bool = True,
+    context_dilate: int = 5,
+    prior_weight: float = 0.25,
+) -> np.ndarray:
+    """Slice-adaptive GMM blood segmentation + anatomical post-processing.
+
+    Fixes two major limitations of the global scalar threshold in `segment`:
+      1. Coil bias field across slices & blood inflow darkening at ES: fits a local 1D
+         2-component GMM per slice inside a dilated context ring (blood + surrounding wall)
+         and shrinks gently toward `global_thr` when a slice is weakly bimodal.
+      2. Papillary muscles inside LV cavity: clinical ACDC labels include papillary muscles
+         in LV endocardium; per-slice hole filling + convex hull (clipped to ROI) recovers
+         them for LV without distorting the crescent-shaped RV.
+    """
+    from scipy import ndimage
+    from skimage.morphology import closing, convex_hull_image, dilation, disk
+
+    vol = np.asarray(vol3d, dtype=np.float32)
+    roi = np.asarray(roi3d, dtype=bool)
+    out = np.zeros_like(roi, dtype=bool)
+    fp_ctx = disk(max(int(context_dilate), 1))
+    fp_close = disk(2)
+
+    for z in range(vol.shape[2]):
+        rz = roi[:, :, z]
+        if int(rz.sum()) < 8:
+            continue
+        ctx = dilation(rz.astype(np.uint8), fp_ctx) > 0
+        thr_loc, sep = _gmm2_threshold(vol[:, :, z][ctx], fallback=global_thr)
+        # Empirical-Bayes blend: trust local threshold when cleanly bimodal (sep >= 1.5)
+        alpha = float(np.clip((sep - 0.7) / 1.5, 0.0, 1.0)) * (1.0 - float(prior_weight))
+        thr_z = alpha * thr_loc + (1.0 - alpha) * float(global_thr)
+        mz = (vol[:, :, z] > thr_z) & rz
+        if not mz.any():
+            # Fallback to global threshold if local threshold was too high
+            mz = (vol[:, :, z] > float(global_thr)) & rz
+        if not mz.any():
+            continue
+
+        # Keep largest 2D component on this slice before hole-filling
+        lab2, n2 = ndimage.label(mz)
+        if n2 > 1:
+            sizes2 = ndimage.sum(mz, lab2, index=np.arange(1, n2 + 1))
+            mz = lab2 == (1 + int(np.argmax(sizes2)))
+
+        mz = ndimage.binary_fill_holes(mz)
+        if chamber == "LV" and include_papillary and int(mz.sum()) >= 12:
+            # LV short-axis cross-section is convex; convex hull includes papillary muscles
+            hull = convex_hull_image(mz)
+            mz = hull & rz
+        elif chamber == "RV":
+            # RV is crescent-shaped: close small trabecular gaps without convexifying
+            mz = (closing(mz.astype(np.uint8), fp_close) > 0) & rz
+            mz = ndimage.binary_fill_holes(mz)
+        out[:, :, z] = mz
+
+    # Keep largest 3D connected component
+    lab3, n3 = ndimage.label(out)
+    if n3 == 0:
+        return out
+    sizes3 = ndimage.sum(out, lab3, index=np.arange(1, n3 + 1))
+    return lab3 == (1 + int(np.argmax(sizes3)))
+
+
 def taubin(verts, faces, iterations=10, lam=0.5, mu=-0.53):
     """Taubin smoothing: removes the staircase of the voxel grid without shrinking the surface."""
     from scipy import sparse

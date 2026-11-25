@@ -1,0 +1,125 @@
+{
+  "patient": "patient051",
+  "crop": [
+    48,
+    152,
+    85,
+    189
+  ],
+  "accelerations": {
+    "R4x": {
+      "effective_R": 4.0,
+      "methods": {
+        "zero_filled_ifft": {
+          "psnr": 26.29024029396166,
+          "ssim": 0.7215497129987527,
+          "ssim_2d_mean": 0.7215497129987527,
+          "crop_voxels": 3244800,
+          "psnr_heart": 26.42274233885379,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.0041918247590990625,
+          "seconds": 0.07441020011901855
+        },
+        "kt_linear_interp": {
+          "psnr": 33.63389947208466,
+          "ssim": 0.9317226507414682,
+          "ssim_2d_mean": 0.9317226507414682,
+          "crop_voxels": 3244800,
+          "psnr_heart": 29.98012300249648,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.0026406619537656328,
+          "seconds": 0.2229626178741455
+        },
+        "gavish_donoho_pocs": {
+          "psnr": 35.01679460053365,
+          "ssim": 0.9474721667119441,
+          "ssim_2d_mean": 0.9474721667119441,
+          "crop_voxels": 3244800,
+          "psnr_heart": 31.679664303136835,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.002242178055049028,
+          "seconds": 26.25700068473816
+        },
+        "otazo_L_plus_S": {
+          "psnr": 33.86556158993065,
+          "ssim": 0.9367433016699135,
+          "ssim_2d_mean": 0.9367433016699135,
+          "crop_voxels": 3244800,
+          "psnr_heart": 30.041528255517775,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.0025580038366295665,
+          "seconds": 65.0588948726654,
+          "iterations": 50
+        },
+        "kspace_kplanes_inr": {
+          "psnr": 34.01993419070342,
+          "ssim": 0.936782554805928,
+          "ssim_2d_mean": 0.936782554805928,
+          "crop_voxels": 3244800,
+          "psnr_heart": 30.451317209579845,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.002465397197660428,
+          "seconds": 163.0059051513672,
+          "params": 177345
+        }
+      }
+    },
+    "R8x": {
+      "effective_R": 6.5,
+      "methods": {
+        "zero_filled_ifft": {
+          "psnr": 25.036868366294453,
+          "ssim": 0.6512808745960763,
+          "ssim_2d_mean": 0.6512808745960763,
+          "crop_voxels": 3244800,
+          "psnr_heart": 25.241988589141066,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.0034007910771640484,
+          "seconds": 0.07108688354492188
+        },
+        "kt_linear_interp": {
+          "psnr": 26.928059989078022,
+          "ssim": 0.7361192997810365,
+          "ssim_2d_mean": 0.7361192997810365,
+          "crop_voxels": 3244800,
+          "psnr_heart": 25.638275150463137,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.003276597283101853,
+          "seconds": 0.1745433807373047
+        },
+        "gavish_donoho_pocs": {
+          "psnr": 27.189725507774483,
+          "ssim": 0.7429529059522589,
+          "ssim_2d_mean": 0.7429529059522589,
+          "crop_voxels": 3244800,
+          "psnr_heart": 25.747563265251085,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.003228654074174066,
+          "seconds": 24.34773588180542
+        },
+        "otazo_L_plus_S": {
+          "psnr": 27.16444439576081,
+          "ssim": 0.7433789616882979,
+          "ssim_2d_mean": 0.7433789616882979,
+          "crop_voxels": 3244800,
+          "psnr_heart": 25.658728326445516,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.0032658594707493183,
+          "seconds": 62.364556312561035,
+          "iterations": 50
+        },
+        "kspace_kplanes_inr": {
+          "psnr": 26.961885977394072,
+          "ssim": 0.7372477733880859,
+          "ssim_2d_mean": 0.7372477733880859,
+          "crop_voxels": 3244800,
+          "psnr_heart": 25.66449884315455,
+          "heart_voxels": 800070,
+          "temporal_error_heart": 0.003284028869212053,
+          "seconds": 157.06305074691772,
+          "params": 177345
+        }
+      }
+    }
+  }
+}

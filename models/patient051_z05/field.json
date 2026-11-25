@@ -1,0 +1,11 @@
+{
+  "width": 256,
+  "layers": 3,
+  "omega": 30.0,
+  "time_scale": 0.1,
+  "z_scale": 0.5,
+  "steps": 20000,
+  "params": 198913,
+  "seconds": 197.02367639541626,
+  "train_psnr": 35.11072766995802
+}

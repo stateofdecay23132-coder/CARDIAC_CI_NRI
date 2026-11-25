@@ -51,9 +51,19 @@ def parse_args():
     p.add_argument("--out", default=None, help="output folder (default results/<patient>/experiments/<name>)")
     p.add_argument("--name", default=None, help="run name, used for the default output folder (default: main / quick)")
     p.add_argument("--models", nargs="+", default=["siren", "relu"], help="E1 models")
-    p.add_argument("--e2-models", nargs="+", default=["siren"], choices=["siren", "relu", "fourier"],
+    p.add_argument("--e2-models", nargs="+", default=["siren"],
+                   choices=["siren", "relu", "fourier", "lowrank", "kplanes", "wire"],
                    help="E2 networks (relu = control with the same size)")
-    p.add_argument("--encodings", nargs="+", default=["raw", "scaled", "periodic"], help="E2 time encodings")
+    p.add_argument("--encodings", nargs="+", default=["raw", "scaled", "periodic"],
+                   help="E2 time encodings (raw, scaled, periodic, periodic_matched)")
+    p.add_argument("--rank", type=int, default=8, help="rank R for lowrank SIREN")
+    p.add_argument("--harmonics", type=int, default=4, help="Fourier harmonics for lowrank SIREN")
+    p.add_argument("--robust-norm", action="store_true", help="use [0, 99.5] percentile normalisation")
+    p.add_argument("--importance-sampling", action="store_true", help="motion-weighted voxel sampling")
+    p.add_argument("--varpro-every", type=int, default=0, help="Golub-Pereyra VarPro interval (0=off)")
+    p.add_argument("--reg-t2", type=float, default=0.0, help="interior d2/dt2 smoothness weight")
+    p.add_argument("--reg-z2", type=float, default=0.0, help="interior d2/dz2 smoothness weight")
+    p.add_argument("--loss", default="mse", choices=["mse", "l1", "charbonnier"])
     p.add_argument("--z-scale", type=float, default=1.0,
                    help="multiply the slice coordinate z by this inside the model (E1 and E2); <1 = smoother across slices")
     p.add_argument("--time-scale", type=float, default=0.1, help="t is multiplied by this (best: 0.1, see DECISIONS)")
@@ -108,7 +118,10 @@ def to_jsonable(x):
 
 def make_cfg(a, steps):
     return TrainConfig(steps=steps, batch_size=a.batch, lr=a.lr, lr_final=a.lr / 10,
-                       log_every=max(steps // 20, 1), seed=a.seed, threads=a.threads, device=a.device)
+                       log_every=max(steps // 20, 1), seed=a.seed, threads=a.threads, device=a.device,
+                       loss_type=getattr(a, "loss", "mse"),
+                       reg_t2=getattr(a, "reg_t2", 0.0), reg_z2=getattr(a, "reg_z2", 0.0),
+                       varpro_every=getattr(a, "varpro_every", 0))
 
 
 # ----------------------------------------------------------------------------- E1
@@ -203,11 +216,18 @@ def run_e2(a, vol, norm, crop, heart3d, out):
     preds, hists, fields = {}, {}, {}
     for model, enc in [(m, e) for m in a.e2_models for e in a.encodings]:
         tag = f"fourier{a.fourier_freqs}s{a.fourier_sigma:g}" if model == "fourier" else model
-        name = f"{tag}_{enc}" + (f"_{a.time_scale:g}" if enc in ("scaled", "periodic") else "")
+        name = f"{tag}_{enc}" + (f"_{a.time_scale:g}" if enc in ("scaled", "periodic", "periodic_matched") else "")
         field = build_field(model, enc, a.time_scale, T, a.width, a.layers, a.omega, a.seed, z_scale=a.z_scale,
-                            fourier_freqs=a.fourier_freqs, fourier_sigma=a.fourier_sigma)
+                            fourier_freqs=a.fourier_freqs, fourier_sigma=a.fourier_sigma,
+                            rank=getattr(a, "rank", 8), num_harmonics=getattr(a, "harmonics", 4))
+        if hasattr(field, "init_from_svd"):
+            field.init_from_svd(known, train_t, shrink="optimal_shrink")
+        weights = None
+        if getattr(a, "importance_sampling", False):
+            from inr4d.training.trainer import compute_motion_weights
+            weights = compute_motion_weights(known)
         print(f"-- {name}: {count_parameters(field):,} parameters, {len(train_set.coords):,} training points")
-        r = train(field, TensorSampler(train_set.coords, train_set.values, a.seed),
+        r = train(field, TensorSampler(train_set.coords, train_set.values, a.seed, weights=weights),
                   make_cfg(a, a.steps_e2), checkpoint_path=os.path.join(out, f"e2_{name}.pt"))
         pred = reconstruct_volume(field, test_grid)
         full = reconstruct_volume(field, norm.grid(rows, cols, np.arange(D), full_t))     # every frame
@@ -279,7 +299,7 @@ def main():
     H, W, D, T = vol.data.shape
     info = S.read_info(a.patient)
     labels = S.load_labels(a.patient)
-    norm = S.Normaliser.from_volume(vol)
+    norm = S.Normaliser.from_volume(vol, percentiles=(0.0, 99.5) if getattr(a, "robust_norm", False) else None)
     heart3d = S.heart_mask(labels, (H, W, D))
     crop = (0, H, 0, W) if a.no_crop else S.heart_crop(heart3d, a.pad)
     ed = int(info.get("ED", 1)) - 1

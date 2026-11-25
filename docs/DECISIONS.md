@@ -132,3 +132,82 @@ Result (patient 051, every 4th frame kept): cubic spline 28.54, PCHIP 29.17, Aki
 interpolation 24.5, so it was dropped. Direction for future work: motion-aware fields and priors learned
 across patients.
 
+## D-016: Fix `z_scale` in `render_4d.py`, `periodic_matched` frequency scaling, and outlier audit
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: D-011 showed `z_scale < 1` removes inter-slice ringing, yet `render_4d.py` and `validate_geometry.py`
+never passed `z_scale` (defaulting to 1.0). Also `TimeEncoding("periodic")` travelled pi times faster than
+`scaled` for the same `scale`, unfairly hurting periodic runs; and raw min-max normalisation suffered from
+bright outlier voxels.
+Decision:
+  * Persist `z_scale` in `field.json` (default `0.5` for new training; `1.0` fallback for legacy checkpoints).
+  * Add `periodic_matched` mode dividing amplitude by `pi` to match `scaled` temporal bandwidth.
+  * Add percentile normalisation `Normaliser.from_volume(vol, percentiles=(0.0, 99.5))` and audit all 37 ACDC patients.
+Result: On 37 ACDC patients, global `vmax / p99.5` reaches 7.62x (`patient042`) and 6.18x (`patient021`), compressing
+the heart into 7.4-22.9% of `[0, vmax]` (explaining why `patient030` had an inflated 40.95 dB vs `patient041` 26.10 dB).
+
+## D-017: Golub & Van Loan Matrix Theory & Optimal Junk/Noise Rejection (`inr4d/matrix/`)
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: Cardiac cine-MRI is strongly low-rank in time (Casorati Shannon effective rank = 6.73 / 30 on patient051),
+so naive MSE training memorises Rician MRI noise.
+Options: Gavish-Donoho optimal hard/soft singular value shrinkage (2014/2017), MP-PCA (Veraart 2016),
+RPCA L+S (Otazo 2015), 4D HOSVD / Tucker (Golub & Van Loan Ch. 12.5).
+Result (controlled Rician noise on patient051):
+  * sigma=0.04: noisy 27.96 -> Gavish-Donoho Optimal Shrink 30.38 dB (+2.42 dB, SSIM 0.916), MP-PCA 30.31 dB.
+  * sigma=0.08: noisy 22.03 -> Gavish-Donoho Optimal Shrink 26.45 dB (+4.42 dB, SSIM 0.834), MP-PCA 26.20 dB.
+  * Blind spatial GD truncation in HOSVD over-truncates the thin 10-slice z-axis (10 -> 3 slices, 22.02 dB).
+Decision: Temporal Casorati Gavish-Donoho shrinkage is the optimal zero-hyperparameter denoiser for thick-slice cine-MRI.
+
+## D-018: Upgraded INR Training (VarPro, d2/dt2 Reg, Importance Sampling) & Alternative Architectures
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: Vanilla SIREN + MSE loses to linear interpolation on sparse frames.
+Decision: Implement Golub-Pereyra Variable Projection (`varpro_step`), interior `d2/dt2` and `d2/dz2`
+smoothness regularisation, motion-weighted importance sampling, plus `LowRankSIREN`, `KPlanesField`, and `WIRE`.
+Result (patient051, stride=4, 4,000 steps):
+  * `siren_periodic_varpro_reg` beats `siren_baseline` by +0.46 dB (28.43 vs 27.97 dB, t_err 3.68 vs 3.92),
+    and its 50/50 blend reaches 29.49 dB (beating linear interpolation 29.23 dB at only 4k steps).
+  * Matrix baseline `kt_pca_pchip` reaches 29.13 dB / SSIM 0.940 in 0.2 s, while `kt_pca_fourier` drops to 21.12 dB
+    due to Runge overshoot on the non-uniform grid `[0,4,...,28,29]` (explaining why `LowRankSIREN` needs a
+    constrained rank or PCHIP spline basis `basis="spline"`).
+  * Trained SIREN weight matrices are high-entropy/full-rank (`rank_95pct = 138/256`, `cond > 1300`), proving
+    post-hoc weight SVD pruning fails (-12.8 dB at r=96) and low-rank structure belongs in spatiotemporal space.
+
+## D-019: Slice-Adaptive GMM + Papillary-Inclusion 3D Segmentation & Multi-Head Neural Field
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: Single global ED blood threshold failed severely on RV (up to -49.5 pp EF error) and systematically
+underestimated LV EDV by -21.7% due to coil bias fields and excluded papillary muscles.
+Decision: Add `segment_adaptive` (per-slice 2-component GMM with Empirical-Bayes shrinkage + LV convex-hull
+papillary inclusion) and `MultiHeadCardiacField` (joint intensity + 4-class continuous segmentation head).
+Result (all 37 ACDC patients):
+  * LV Dice ED: 0.859 -> 0.942 (+0.083, improved on 37/37 patients); LV HD95 ED: 6.93 -> 2.64 mm;
+    LV EDV bias: -21.7% -> -5.4%; LV |EF err|: 5.88 -> 5.05 pp.
+  * RV Dice ED: 0.779 -> 0.867; RV Dice ES: 0.516 -> 0.611; RV |EF err|: 22.78 -> 15.49 pp (-7.29 pp).
+  * `MultiHeadCardiacField` on patient051 (no GT ROI at inference): LV Dice ED/ES 0.993/0.989 (EF err 0.0 pp),
+    RV Dice ED/ES 0.968/0.956 (EF err -1.2 pp), MYO Dice 0.956/0.964.
+
+## D-020: Retrospective k-t Undersampled MRI Benchmark (`inr4d/data/kspace.py`)
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: Whole-frame dropping makes naive linear interpolation artificially strong; real MRI accelerates via
+incoherent k-t undersampling.
+Result (patient051, R=4x variable-density Cartesian k-t mask):
+  * Zero-filled IFFT: 26.42 dB (SSIM 0.722)
+  * Linear k-t interp: 29.98 dB (SSIM 0.932)
+  * Otazo L+S: 30.04 dB (SSIM 0.937)
+  * Residual k-space K-Planes INR (1.5k GPU steps): 30.45 dB (+4.03 dB vs zero-filled, beats linear & L+S)
+  * Gavish-Donoho POCS: **31.68 dB** (+5.26 dB vs zero-filled, +1.70 dB vs linear k-t, SSIM 0.947, 26s).
+
+## D-021: Reptile Meta-Learning Across 33 ACDC Patients (`src/inr4d/training/meta.py`)
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: D-015 noted cross-patient priors as the main open direction for faster convergence and better gap filling.
+Decision: Meta-train SIREN (`periodic_matched`, `z_scale=0.5`) with Reptile (180 outer iters, 200 inner steps)
+across 33 ACDC patients using heart-centred canonical coordinates, ED phase alignment, and `[0, 99.5]` percentile
+normalisation. Strictly hold out 4 patients (`016` DCM, `022` HCM, `041` MINF, `051` MINF).
+Result (`results/meta_learning/META_BENCHMARK.md`):
+  * Early adaptation (@100 steps): Meta+VarPro beats Random Init by +2.13 to +4.32 dB on 4/4 held-out patients
+    (3-4x faster convergence to target PSNR).
+  * E2 (`stride=4`): on `patient022` (HCM), Meta-SIREN reaches 25.90 dB alone vs 25.34 dB interpolation (+0.56 dB);
+    on `patient041` (MINF), Meta+VarPro+reg prevents late overfitting (24.56 vs 22.66 dB random, +1.90 dB);
+    Meta+VarPro blend beats interpolation on 4/4 held-out patients.
+  * E1 (20 mm hidden slices): +0.58 dB mean gain (up to +1.80 dB on `patient041`, +1.00 dB on `patient022`).
+
+
+

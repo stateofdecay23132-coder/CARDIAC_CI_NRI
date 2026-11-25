@@ -17,6 +17,7 @@ data/*
 *.pth
 *.ckpt
 !models/*/field.pt
+!models/meta/reptile_siren.pt
 
 # quick checks are not results
 results/*/experiments/quick*/
@@ -31,3 +32,4 @@ submission/dataset_tmp/
 # validity smoke test
 results/*/quick_validation/
 results/quick_multi_patient/
+results/meta_learning_quick/

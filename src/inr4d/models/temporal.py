@@ -18,7 +18,7 @@ import math
 import torch
 from torch import nn
 
-MODES = ("none", "raw", "scaled", "periodic")
+MODES = ("none", "raw", "scaled", "periodic", "periodic_matched")
 
 
 class TimeEncoding(nn.Module):
@@ -36,7 +36,7 @@ class TimeEncoding(nn.Module):
 
     @property
     def out_features(self) -> int:
-        return {"none": 3, "raw": 4, "scaled": 4, "periodic": 5}[self.mode]
+        return {"none": 3, "raw": 4, "scaled": 4, "periodic": 5, "periodic_matched": 5}[self.mode]
 
     def forward(self, coords):
         xyz, t = coords[:, :3], coords[:, 3:4]
@@ -48,11 +48,15 @@ class TimeEncoding(nn.Module):
             return torch.cat([xyz, t], dim=-1)
         if self.mode == "scaled":
             return torch.cat([xyz, self.scale * t], dim=-1)
-        # periodic: recover the frame index k from t, then the phase on the circle
+        # periodic: recover the frame index k from t, then the phase on the circle.
+        # Note: d(phi)/dk = 2*pi/T whereas d(t)/dk = 2/(T-1), so the circle moves ~pi times
+        # faster than linear t for the same `scale`. `periodic_matched` divides by pi so that
+        # `scale` matches the temporal arc-length / frequency bandwidth of `scaled`.
         T = self.num_frames
         k = (t + 1.0) * (T - 1) / 2.0
         phi = 2.0 * math.pi * k / T
-        return torch.cat([xyz, self.scale * torch.sin(phi), self.scale * torch.cos(phi)], dim=-1)
+        amp = self.scale / math.pi if self.mode == "periodic_matched" else self.scale
+        return torch.cat([xyz, amp * torch.sin(phi), amp * torch.cos(phi)], dim=-1)
 
     def extra_repr(self):
         return f"mode={self.mode}, scale={self.scale}, num_frames={self.num_frames}, z_scale={self.z_scale}"

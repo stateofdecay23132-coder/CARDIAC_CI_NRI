@@ -57,6 +57,8 @@ def parse_args():
     p.add_argument("--layers", type=int, default=3)
     p.add_argument("--omega", type=float, default=30.0)
     p.add_argument("--time-scale", type=float, default=0.1)
+    p.add_argument("--z-scale", type=float, default=0.5,
+                   help="slice-coordinate scale inside SIREN (<1 suppresses inter-slice ringing; see DECISIONS D-011)")
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--batch", type=int, default=16384)
     p.add_argument("--seed", type=int, default=0)
@@ -101,27 +103,30 @@ def get_field(a, vol, norm, crop, out):
         torch.set_num_threads(a.threads)
     T = vol.data.shape[3]
     meta_path = None
+    z_scale = float(getattr(a, "z_scale", 1.0))
     if a.checkpoint:
         meta_path = os.path.join(os.path.dirname(a.checkpoint), "results.json")
         if os.path.exists(meta_path):                       # checkpoint from run_experiments.py
             with open(meta_path, encoding="utf-8") as f:
                 args = json.load(f)["args"]
             a.width, a.layers, a.omega, a.time_scale = args["width"], args["layers"], args["omega"], args["time_scale"]
+            z_scale = float(args.get("z_scale", 1.0))
         meta = os.path.join(os.path.dirname(a.checkpoint), "field.json")
         if os.path.exists(meta):                            # checkpoint from this script
             with open(meta, encoding="utf-8") as f:
                 m = json.load(f)
             a.width, a.layers, a.omega, a.time_scale = m["width"], m["layers"], m["omega"], m["time_scale"]
-    field = build_field("siren", "scaled", a.time_scale, T, a.width, a.layers, a.omega, a.seed)
+            z_scale = float(m.get("z_scale", 1.0))
+    field = build_field("siren", "scaled", a.time_scale, T, a.width, a.layers, a.omega, a.seed, z_scale=z_scale)
     if a.checkpoint:
         state = torch.load(a.checkpoint, map_location="cpu", weights_only=False)
         field.load_state_dict(state["state_dict"])
         field.to(resolve_device(getattr(a, "device", "auto")))
-        print(f"loaded {a.checkpoint} ({count_parameters(field):,} parameters, time scale {a.time_scale})")
+        print(f"loaded {a.checkpoint} ({count_parameters(field):,} parameters, time scale {a.time_scale}, z scale {z_scale})")
         return field, None
     data = S.select(vol, norm, crop)
     print(f"training the final field on all {T} frames and all slices: {len(data.coords):,} points, "
-          f"{count_parameters(field):,} parameters, {a.steps} steps")
+          f"{count_parameters(field):,} parameters, {a.steps} steps, z_scale={z_scale}")
     cfg = TrainConfig(steps=a.steps, batch_size=a.batch, lr=a.lr, lr_final=a.lr / 10,
                       log_every=max(a.steps // 20, 1), seed=a.seed, threads=a.threads,
                       device=getattr(a, "device", "auto"))
@@ -129,7 +134,7 @@ def get_field(a, vol, norm, crop, out):
     r = train(field, TensorSampler(data.coords, data.values, a.seed), cfg, checkpoint_path=path)
     with open(os.path.join(out, "field.json"), "w", encoding="utf-8") as f:
         json.dump({"width": a.width, "layers": a.layers, "omega": a.omega, "time_scale": a.time_scale,
-                   "steps": a.steps, "params": count_parameters(field), "seconds": r.seconds,
+                   "z_scale": z_scale, "steps": a.steps, "params": count_parameters(field), "seconds": r.seconds,
                    "train_psnr": r.history["train_psnr"][-1]}, f, indent=2)
     return field, r
 
