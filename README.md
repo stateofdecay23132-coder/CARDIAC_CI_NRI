@@ -105,7 +105,11 @@ python scripts/render_4d.py --train          # final field + 3D/4D heart (with -
 python scripts/run_matrix_benchmark.py       # Golub & Van Loan matrix theory, noise rejection, VarPro & weight SVD
 python scripts/run_kspace_benchmark.py       # retrospective k-t undersampled MRI (R=4x, 8x: Gavish-Donoho POCS, L+S, INR)
 python scripts/run_adaptive_geometry_benchmark.py  # slice-adaptive GMM + papillary-inclusion & MultiHead 4D segmentation
-pytest -q                                    # tests
+python scripts/run_meta_benchmark.py               # Reptile meta-learning across ACDC patients
+python scripts/run_clinical_cohort_audit.py        # AHA 16-segment Bull's-Eye + LOPO pathology diagnosis
+python scripts/train_unet.py                       # train zero-label 2D cardiac U-Net (strict patient split)
+python scripts/run_clinical_e2e.py                 # end-to-end 4x k-t -> GD-POCS -> U-Net -> 4D Meta-INR Fusion
+pytest -q                                          # tests
 ```
 Every script accepts `--device auto|cpu|cuda|xpu`.
 

@@ -209,5 +209,20 @@ Result (`results/meta_learning/META_BENCHMARK.md`):
     Meta+VarPro blend beats interpolation on 4/4 held-out patients.
   * E1 (20 mm hidden slices): +0.58 dB mean gain (up to +1.80 dB on `patient041`, +1.00 dB on `patient022`).
 
+## D-022: Zero-Label Clinical Pipeline, AHA 16-Segment Bull's-Eye & Myocardial Mass Conservation
+Date: 2026-11-25 | Author: upgrade-pipeline
+Context: Relying on manual ED/ES labels at test time limits clinical utility; cardiologists need zero-label
+full-cycle volumetry, diastolic dynamics (PER/PFR), regional wall thickening (AHA Bull's-Eye), and pathology
+screening even on 4x accelerated scans.
+Decision:
+  * Add `src/inr4d/clinical/` (BSA-indexed volumetry, PER/PFR, AHA 16-segment wall thickness & thickening,
+    Bull's-Eye & 1-page dashboards, LOPO pathology classifier).
+  * Add `CardiacUNet2D` (1.5 mm canonical spacing resampling, Dice+weighted-CE) + `fuse_4d_neural_field`
+    (4D Meta-INR Fusion with physical myocardial mass conservation penalty Var_t(E_x[p_MYO]) -> 0).
+  * Add `notebooks/04_kaggle_clinical_e2e.ipynb` for full 100-patient 5-class ACDC evaluation on Kaggle GPU.
+Result: On 37 local ACDC patients (`results/clinical/cohort_audit/CLINICAL_AUDIT.md`), strict Leave-One-Patient-Out
+diagnosis achieves **94.6% accuracy (35/37, Macro-F1 = 0.914, HCM F1 = 1.000)** with physiologically accurate
+max wall thickness (HCM 15.7 ± 2.4 mm vs DCM 8.0 ± 0.6 mm) and regional akinesia (MINF 35.8%).
+
 
 

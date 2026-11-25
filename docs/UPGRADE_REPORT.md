@@ -161,3 +161,25 @@ Meta-trained for 180 Reptile iterations (`inner_steps=200`) across **33 ACDC pat
 2. **Beats linear interpolation alone on `patient022` (HCM):** `reptile_meta_siren` reaches **`25.90 dB`** vs `25.34 dB` linear interpolation (`+0.56 dB`, no blend).
 3. **Anti-overfitting synergy with VarPro + $\partial_t^2$:** on noisy `patient041`, unregularised SIREN collapses from `24.43` to `22.66 dB` by 10k steps, while `reptile_meta_varpro_reg` holds **`24.56 dB` (`+1.90 dB`)**.
 4. **E1 hidden slices:** mean gain **`+0.58 dB`** across 4 held-out patients (up to **`+1.80 dB`** on `patient041`).
+
+---
+
+## 8. Clinical Biomarkers, AHA 16-Segment Bull's-Eye & Zero-Label 4D Fusion (`src/inr4d/clinical/`)
+
+Full cohort report & AHA Bull's-Eye diagrams: `results/clinical/cohort_audit/CLINICAL_AUDIT.md`.
+
+Implemented a complete clinical translation stack targeting cardiologist-actionable metrics without test-time manual labels:
+- **Clinical Biomarker Engine** (`src/inr4d/clinical/biomarkers.py`): BSA-indexed volumetry (`LV/RV EDVi, ESVi, EF`), myocardial mass & physical conservation (`CV%`), full-cycle dynamics (**PER / PFR**), and anatomically oriented **AHA 16-segment** wall thickness (mm) + % systolic wall thickening + regional akinesia fraction.
+- **Cardiology Visualisation** (`src/inr4d/clinical/bullseye.py`): 2-panel AHA 16-segment Bull's-Eye plots + 1-page clinical dashboards.
+- **Zero-Label 2D Cardiac U-Net + 4D Meta-INR Fusion** (`src/inr4d/models/unet2d.py`, `src/inr4d/training/fusion4d.py`, `scripts/run_clinical_e2e.py`): fuses Gavish–Donoho POCS 4× accelerated MRI + zero-label U-Net probabilities into an isotropic cyclic 4D field with an explicit **myocardial mass conservation regulariser** ($\operatorname{Var}_t(\mathbb{E}_x[p^{\text{MYO}}(x,t)])$).
+- **Turnkey Kaggle GPU Notebook** (`notebooks/04_kaggle_clinical_e2e.ipynb`): runs the full 100-patient 5-class ACDC benchmark (`NOR, MINF, DCM, HCM, RV`) on Kaggle's free T4/P100 GPU.
+
+### Strict Leave-One-Patient-Out Automated Pathology Diagnosis (37 Local ACDC Patients)
+
+**Overall LOPO Accuracy: 94.6% (35/37), Macro-F1: 0.914**
+
+| Group | n | LV EF (%) | LV EDVi (mL/m²) | MYO Mass (g) | Max ED Wall (mm) | Mean Thickening (%) | Akinetic Segs (%) | LOPO F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **DCM** | 6 | 19.6 ± 6.2 | 145.2 ± 46.1 | 141.1 ± 31.0 | 8.0 ± 0.6 | 22.4 ± 10.5 | 42.7 ± 17.8 | **0.833** |
+| **HCM** | 20 | 67.4 ± 8.7 | 67.2 ± 17.2 | 177.0 ± 53.7 | 15.7 ± 2.4 | 76.6 ± 22.3 | 7.2 ± 7.2 | **1.000** |
+| **MINF** | 11 | 31.2 ± 9.1 | 95.5 ± 28.8 | 122.4 ± 23.6 | 9.6 ± 1.1 | 34.3 ± 9.3 | 35.8 ± 10.7 | **0.909** |

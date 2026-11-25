@@ -1,0 +1,368 @@
+{
+  "cv": {
+    "n_patients": 37,
+    "accuracy": 0.9459459459459459,
+    "macro_f1": 0.9141414141414143,
+    "per_class_f1": {
+      "DCM": 0.8333333333333334,
+      "HCM": 1.0,
+      "MINF": 0.9090909090909091
+    },
+    "confusion_matrix": {
+      "DCM": {
+        "DCM": 5,
+        "HCM": 0,
+        "MINF": 1
+      },
+      "HCM": {
+        "DCM": 0,
+        "HCM": 20,
+        "MINF": 0
+      },
+      "MINF": {
+        "DCM": 1,
+        "HCM": 0,
+        "MINF": 10
+      }
+    },
+    "predictions": [
+      "MINF",
+      "DCM",
+      "DCM",
+      "DCM",
+      "DCM",
+      "DCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "HCM",
+      "MINF",
+      "MINF",
+      "MINF",
+      "MINF",
+      "MINF",
+      "MINF",
+      "MINF",
+      "MINF",
+      "MINF",
+      "DCM",
+      "MINF"
+    ],
+    "confidences": [
+      0.878232934786713,
+      0.9910090176410465,
+      0.993551243173227,
+      0.8558904461632513,
+      0.9016529109220766,
+      0.9827072726886759,
+      0.9943660319870533,
+      0.6589221853117758,
+      0.9983705440138826,
+      0.9951259825343957,
+      0.8401081985868062,
+      0.9945556897843226,
+      0.9835491626806174,
+      0.9940806437000457,
+      0.9973857495378182,
+      0.9882422429160536,
+      0.9800274535722383,
+      0.9939194388994455,
+      0.9945805958645098,
+      0.9990682301261294,
+      0.9831282997797326,
+      0.8460167978549298,
+      0.9893423656455762,
+      0.9602507379907852,
+      0.9893118899265378,
+      0.9930814701473687,
+      0.8416458906601294,
+      0.8177480618620627,
+      0.8558838843417123,
+      0.9669781057117455,
+      0.5935557804147156,
+      0.6686916979698958,
+      0.9655899624297022,
+      0.955616812445764,
+      0.984248529515456,
+      0.6843786473615938,
+      0.9792560493981052
+    ]
+  },
+  "patients": [
+    {
+      "patient": "patient015",
+      "group": "DCM",
+      "lv_ef": 25.73402417962004,
+      "max_wall_mm": 8.65561414260764,
+      "akinetic_frac": 0.1875
+    },
+    {
+      "patient": "patient016",
+      "group": "DCM",
+      "lv_ef": 10.662872447271509,
+      "max_wall_mm": 7.949204981327057,
+      "akinetic_frac": 0.625
+    },
+    {
+      "patient": "patient017",
+      "group": "DCM",
+      "lv_ef": 13.664423943955054,
+      "max_wall_mm": 7.127426270013798,
+      "akinetic_frac": 0.5625
+    },
+    {
+      "patient": "patient018",
+      "group": "DCM",
+      "lv_ef": 22.75347255031654,
+      "max_wall_mm": 7.15869979593481,
+      "akinetic_frac": 0.5625
+    },
+    {
+      "patient": "patient019",
+      "group": "DCM",
+      "lv_ef": 27.450980392156865,
+      "max_wall_mm": 8.505887527418961,
+      "akinetic_frac": 0.1875
+    },
+    {
+      "patient": "patient020",
+      "group": "DCM",
+      "lv_ef": 17.29042949868803,
+      "max_wall_mm": 8.336661210123504,
+      "akinetic_frac": 0.4375
+    },
+    {
+      "patient": "patient021",
+      "group": "HCM",
+      "lv_ef": 67.55923401493021,
+      "max_wall_mm": 19.61932090478339,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient022",
+      "group": "HCM",
+      "lv_ef": 64.9393605292172,
+      "max_wall_mm": 13.398317675252871,
+      "akinetic_frac": 0.25
+    },
+    {
+      "patient": "patient023",
+      "group": "HCM",
+      "lv_ef": 67.94019933554817,
+      "max_wall_mm": 18.15647852418582,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient024",
+      "group": "HCM",
+      "lv_ef": 72.10377600821988,
+      "max_wall_mm": 14.930289278339714,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient025",
+      "group": "HCM",
+      "lv_ef": 62.98039215686274,
+      "max_wall_mm": 15.40865376950841,
+      "akinetic_frac": 0.1875
+    },
+    {
+      "patient": "patient026",
+      "group": "HCM",
+      "lv_ef": 50.02461235540241,
+      "max_wall_mm": 19.000685232265653,
+      "akinetic_frac": 0.1875
+    },
+    {
+      "patient": "patient027",
+      "group": "HCM",
+      "lv_ef": 69.63036963036963,
+      "max_wall_mm": 15.216996228348153,
+      "akinetic_frac": 0.125
+    },
+    {
+      "patient": "patient028",
+      "group": "HCM",
+      "lv_ef": 68.81376275255052,
+      "max_wall_mm": 14.222383229754104,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient029",
+      "group": "HCM",
+      "lv_ef": 81.86793575252825,
+      "max_wall_mm": 15.96921468993997,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient030",
+      "group": "HCM",
+      "lv_ef": 74.58881578947368,
+      "max_wall_mm": 15.247867108651286,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient031",
+      "group": "HCM",
+      "lv_ef": 72.91242362525458,
+      "max_wall_mm": 11.446167849033719,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient032",
+      "group": "HCM",
+      "lv_ef": 79.94474240208028,
+      "max_wall_mm": 13.898605466056916,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient033",
+      "group": "HCM",
+      "lv_ef": 71.46833681280445,
+      "max_wall_mm": 15.395607373279708,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient034",
+      "group": "HCM",
+      "lv_ef": 77.2338642078793,
+      "max_wall_mm": 20.79101324197765,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient035",
+      "group": "HCM",
+      "lv_ef": 66.8134507606085,
+      "max_wall_mm": 12.95226186994803,
+      "akinetic_frac": 0.0
+    },
+    {
+      "patient": "patient036",
+      "group": "HCM",
+      "lv_ef": 59.40363636363636,
+      "max_wall_mm": 12.64098655382883,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient037",
+      "group": "HCM",
+      "lv_ef": 65.48913043478261,
+      "max_wall_mm": 14.327034715118863,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient038",
+      "group": "HCM",
+      "lv_ef": 52.69872423945044,
+      "max_wall_mm": 17.50482923179313,
+      "akinetic_frac": 0.125
+    },
+    {
+      "patient": "patient039",
+      "group": "HCM",
+      "lv_ef": 71.71625544267054,
+      "max_wall_mm": 17.226509928703308,
+      "akinetic_frac": 0.0625
+    },
+    {
+      "patient": "patient040",
+      "group": "HCM",
+      "lv_ef": 50.46812304948729,
+      "max_wall_mm": 17.137703065087287,
+      "akinetic_frac": 0.125
+    },
+    {
+      "patient": "patient041",
+      "group": "MINF",
+      "lv_ef": 36.072637734687596,
+      "max_wall_mm": 10.253711260475946,
+      "akinetic_frac": 0.5
+    },
+    {
+      "patient": "patient042",
+      "group": "MINF",
+      "lv_ef": 33.07535046728972,
+      "max_wall_mm": 9.66796875,
+      "akinetic_frac": 0.1875
+    },
+    {
+      "patient": "patient043",
+      "group": "MINF",
+      "lv_ef": 33.08690404345202,
+      "max_wall_mm": 7.030254486251002,
+      "akinetic_frac": 0.3125
+    },
+    {
+      "patient": "patient044",
+      "group": "MINF",
+      "lv_ef": 39.12340578408479,
+      "max_wall_mm": 9.437865168365223,
+      "akinetic_frac": 0.4375
+    },
+    {
+      "patient": "patient045",
+      "group": "MINF",
+      "lv_ef": 29.705755084379057,
+      "max_wall_mm": 10.724749654507505,
+      "akinetic_frac": 0.25
+    },
+    {
+      "patient": "patient046",
+      "group": "MINF",
+      "lv_ef": 42.18657159833631,
+      "max_wall_mm": 9.892112335695781,
+      "akinetic_frac": 0.1875
+    },
+    {
+      "patient": "patient047",
+      "group": "MINF",
+      "lv_ef": 16.735594154949002,
+      "max_wall_mm": 10.634036609746795,
+      "akinetic_frac": 0.5
+    },
+    {
+      "patient": "patient048",
+      "group": "MINF",
+      "lv_ef": 32.494597097869715,
+      "max_wall_mm": 10.285566453590969,
+      "akinetic_frac": 0.375
+    },
+    {
+      "patient": "patient049",
+      "group": "MINF",
+      "lv_ef": 20.83076923076923,
+      "max_wall_mm": 10.05443628198199,
+      "akinetic_frac": 0.375
+    },
+    {
+      "patient": "patient050",
+      "group": "MINF",
+      "lv_ef": 16.44396551724138,
+      "max_wall_mm": 7.654909491240136,
+      "akinetic_frac": 0.4375
+    },
+    {
+      "patient": "patient051",
+      "group": "MINF",
+      "lv_ef": 43.558827262342945,
+      "max_wall_mm": 10.386686254732913,
+      "akinetic_frac": 0.375
+    }
+  ]
+}
