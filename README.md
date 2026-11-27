@@ -53,7 +53,7 @@ Full technical summary of all experiments: **[`docs/UPGRADE_REPORT.md`](docs/UPG
 ```text
 CARDIAC_CI_NRI/
 ├── src/inr4d/
-│   ├── data/          # ACDC NIfTI loader, CoordinateDataset, robust Normaliser, k-t k-space simulator & POCS/L+S
+│   ├── data/          # ACDC & M&Ms/M&Ms-2 loaders, CoordinateDataset, robust Normaliser, k-t k-space simulator & POCS/L+S
 │   ├── matrix/        # Golub & Van Loan: Casorati SVD, Gavish-Donoho, MP-PCA, RPCA L+S, 4D HOSVD, weight SVD
 │   ├── models/        # SIREN, FourierMLP, WIRE, LowRankSIREN (Fourier/PCHIP), K-Planes, DiffeomorphicMotion, MultiHead, CardiacUNet2D
 │   ├── training/      # Device-resident TensorSampler, VarPro, d2/dt2 reg, Reptile meta-learning, 4D mass-conserving Fusion
@@ -61,10 +61,10 @@ CARDIAC_CI_NRI/
 │   ├── evaluation/    # PSNR/SSIM/temporal error, Dice/HD95/ASSD, linear / k-t PCA / SVT baselines
 │   └── viz/           # Figures, marching cubes + Taubin smoothing, adaptive GMM segmentation, offline WebGL 4D viewer
 ├── scripts/           # Reproducible CLI runners for every benchmark and 4D heart rendering
-├── notebooks/         # 01 exploration, 02/03 Colab GPU, 04 Kaggle 100-patient E2E GPU notebook
+├── notebooks/         # 01 exploration, 02/03 Colab GPU, 04 Kaggle ACDC E2E, 05 Kaggle M&Ms/M&Ms-2 Cross-Vendor GPU
 ├── models/            # Pre-trained checkpoints: patient051(_z05)/field.pt, meta/reptile_siren.pt, unet/cardiac_unet2d.pt
 ├── results/           # Tables, JSON logs, PNG figures, AHA Bull's-Eye maps, 15 dashboards, interactive heart_4d.html
-├── tests/             # 46 unit & integration tests (pytest -q)
+├── tests/             # 48 unit & integration tests (pytest -q)
 └── docs/              # UPGRADE_REPORT.md, DECISIONS.md, PROJECT_PLAN.md, CONTRIBUTIONS.md, REFERENCES.md
 ```
 
@@ -89,7 +89,7 @@ cd CARDIAC_CI_NRI
   # activate .venv, then:
   pip install -r requirements.txt
   pip install -e . --no-deps
-  pytest -q   # should report 46 passed
+  pytest -q   # should report 48 passed
   ```
 
 ### 2. Dataset (ACDC, MICCAI 2017)
@@ -104,6 +104,7 @@ Data are never committed to git (per ACDC terms). Mandatory citation: O. Bernard
 ### 3. Cloud GPU Notebooks (Zero Local GPU Needed)
 
 - **Kaggle GPU (Free 30 hrs/wk T4 x2, built-in 100-patient ACDC):** [`notebooks/04_kaggle_clinical_e2e.ipynb`](notebooks/04_kaggle_clinical_e2e.ipynb)
+- **Kaggle GPU (External Zero-Shot Cross-Vendor M&Ms / M&Ms-2 — Philips, GE, Canon, Siemens):** [`notebooks/05_kaggle_mnms_cross_vendor.ipynb`](notebooks/05_kaggle_mnms_cross_vendor.ipynb)
 - **Google Colab GPU (T4, 20k-step Matrix/INR/k-space/Reptile/4D Heart):** [`notebooks/03_colab_gpu_upgrade.ipynb`](notebooks/03_colab_gpu_upgrade.ipynb)
 
 ### 4. CLI Scripts
@@ -115,6 +116,7 @@ Every training/evaluation script accepts `--device auto|cpu|cuda|xpu`.
 python scripts/run_clinical_cohort_audit.py          # 5-class LOPO diagnosis + AHA 16-segment Bull's-Eye
 python scripts/train_unet.py --device cuda           # train zero-label 2D Cardiac U-Net (strict patient split)
 python scripts/run_clinical_e2e.py --device cuda     # 4x k-t -> GD-POCS -> U-Net -> 4D Meta-INR Fusion + dashboards
+python scripts/run_cross_vendor_mnms.py --mnms-root <dir> --device cuda  # external zero-shot M&Ms / M&Ms-2 validation
 
 # Matrix theory, k-space, meta-learning, and upgraded INRs
 python scripts/run_matrix_benchmark.py               # Outlier audit, Rician denoising, E2 (VarPro/WIRE/LowRank/KPlanes/Motion), Weight SVD
