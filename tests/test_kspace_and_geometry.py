@@ -44,6 +44,8 @@ def test_fft_roundtrip_and_kt_reconstructors_beat_zero_filled():
     zf = zero_filled_recon(y)
     kt_lin = kt_linear_recon(y, mask)
     lr_gd = lowrank_gd_kspace_recon(y, mask, max_iter=15, use_gavish_donoho=True)
+    lr_gd_torch = lowrank_gd_kspace_recon(y, mask, max_iter=15, use_gavish_donoho=True, device="cpu")
+    np.testing.assert_allclose(lr_gd_torch, lr_gd, atol=1e-4, rtol=1e-3)
     ls = ls_kspace_recon(y, mask, max_iter=20)["reconstructed"]
 
     mse_zf = float(np.mean((zf - img) ** 2))

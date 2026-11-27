@@ -139,7 +139,7 @@ def main():
         v_norm = norm.intensity(vol.data)
         y_k, mask_k = K.simulate_kt_acquisition(v_norm, accel=a.accel, acs_fraction=0.14, seed=a.seed)
         zf_vol = K.zero_filled_recon(y_k)
-        gd_vol = K.lowrank_gd_kspace_recon(y_k, mask_k, max_iter=30, use_gavish_donoho=True)
+        gd_vol = K.lowrank_gd_kspace_recon(y_k, mask_k, max_iter=30, use_gavish_donoho=True, device=dev)
 
         _, lab_zf_unet = segment_volume_4d(unet, zf_vol, vol.spacing, t_sp, t_size, device=dev)
         ev_zf_unet = eval_pred(lab_zf_unet, gt_ed, gt_es, ed, es, vol.spacing)
