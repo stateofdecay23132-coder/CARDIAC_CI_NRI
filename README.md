@@ -1,117 +1,139 @@
-# cardiac-inr4d — Neural Fields for Continuous Cardiac Cine-MRI
+# cardiac-inr4d — Accelerated 4D Cardiac Cine-MRI: Matrix Theory, Meta-INR & Zero-Label Clinical Biomarkers
 
-A SIREN neural network learns one cardiac cine-MRI scan as a continuous function of `(x, y, z, t)`
-and reconstructs a beating 3D heart from it. Course project, Beihang University, Group 4.
+An end-to-end 4D cardiac cine-MRI reconstruction, continuous neural representation, and zero-label clinical analysis framework validated on the **100-patient ACDC MICCAI 2017** benchmark (all 5 pathology groups: `NOR`, `MINF`, `DCM`, `HCM`, `RV`).
 
-## 1. Install Python
+Originally started as a Beihang University Group 4 course project (`v1.0`: per-patient SIREN on ACDC), the repository has evolved (`v2.0`) into a modular research pipeline combining:
 
-Python 3.10–3.13: <https://www.python.org/downloads/> (on Windows tick **"Add python.exe to PATH"**).
-On a Mac check `python3 --version`; if it is older than 3.10, install from python.org or `brew install python@3.12`.
-No GPU needed (on Apple Silicon the code runs on the CPU; results are the same, only speed differs).
+1. **Numerical Linear Algebra & Matrix Theory (Golub & Van Loan):** Casorati SVD, exact Marchenko–Pastur / Gavish–Donoho optimal singular value shrinkage (zero-hyperparameter Rician denoising & **4× k-t undersampled MRI POCS reconstruction**), MP-PCA, Otazo `L + S` (RPCA), 4D HOSVD/Tucker, and image-space `k-t PCA` / SVT matrix completion.
+2. **Upgraded 4D Implicit Neural Representations (INRs):** bandwidth-matched periodic SIREN (`periodic_matched`, `z_scale=0.5`), Golub–Pereyra **Variable Projection (VarPro)**, interior $\partial_t^2 / \partial_z^2$ smoothness regularisation, motion-weighted importance sampling, `LowRankSIREN` (continuous SVD + monotone PCHIP spline basis), `WIRE` (real Gabor wavelets), `K-Planes` (4D 6-plane tensor factorisation), `DiffeomorphicMotionField` ($\det J > 0$), and **Reptile Meta-Learning** across ACDC cohorts.
+3. **Zero-Label Clinical 4D Pipeline:** cross-patient 2D `CardiacUNet2D` (1.5 mm canonical resampling, **zero manual labels at test time**) fused into an isotropic 4D `MultiHeadCardiacField` with a **physical myocardial mass conservation constraint** ($\operatorname{Var}_t(\mathbb{E}_x[p^{\text{MYO}}(x,t)]) \to 0$), producing full-cycle volumetry (`EDVi, ESVi, EF, PER, PFR`), **AHA 16-segment Bull's-Eye** wall-thickness & systolic-thickening maps, automated **5-class pathology diagnosis**, and an offline WebGL beating 4D heart viewer.
 
-## 2. Download the code
+---
+
+## Headline Results (Real ACDC Benchmarks)
+
+### 1. End-to-End 4× Accelerated & Zero-Label Clinical Pipeline (15 Strictly Held-Out Patients — 3 per Disease)
+
+Zero manual labels at inference (`auto-crop`, `auto-segmentation`, `auto-ED/ES`, `auto-diagnosis`), evaluated on 15 unseen patients across all 5 ACDC classes (`models/unet/cardiac_unet2d.pt` trained on the other 85 patients):
+
+| Pipeline (**0 manual labels at test time**) | LV Dice ED | MYO Dice ED | RV Dice ED | LV \|EF err\| (pp) | MYO Mass CV (%) ↓ | LV Roughness ↓ | 5-Class Diagnosis |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `full_unet2d` (1× full scan) | 0.963 | 0.879 | 0.930 | 3.06 | 5.31% | 0.0420 | 13/15 (87%) |
+| `full_4d_fusion` (+4D Meta-INR Fusion) | 0.963 | 0.877 | 0.927 | **3.06** | **4.82% (−9%)** | **0.0320 (−24%)** | 12/15 (80%) |
+| `kt4x_zerofilled_unet2d` (naive 4× scan) | 0.919 | 0.777 | 0.787 | 4.34 | 8.90% | 0.0906 | 13/15 (87%) |
+| `kt4x_gd_pocs_unet2d` (+Gavish–Donoho POCS) | **0.959** | **0.869** | **0.923** | **3.60** | 4.75% | 0.0473 | **13/15 (87%)** |
+| **`kt4x_gd_pocs_4d_fusion` (FULL 4× SYSTEM)** | **0.959** | **0.868** | **0.921** | 3.92 | **4.41% (best)** | **0.0397 (smoother than 1×)** | **13/15 (87%, matches 1×)** |
+
+Details & 15 1-page cardiology dashboards: [`results/clinical/e2e_4x_100patients/CLINICAL_E2E.md`](results/clinical/e2e_4x_100patients/CLINICAL_E2E.md).
+
+<p align="center">
+  <img src="results/clinical/e2e_4x_100patients/clinical_dashboard_4x_patient051.png" width="92%" alt="4x Accelerated Zero-Label Clinical Dashboard (patient051 MINF)"/>
+</p>
+
+### 2. Automated 5-Class Pathology Diagnosis (All 100 ACDC Patients, Strict LOPO CV)
+
+Using interpretable biomarkers extracted from anatomical segmentations (BSA-indexed volumes, myocardial mass, AHA 16-segment wall thickness & systolic thickening, akinetic segment fraction):
+- **Overall Leave-One-Patient-Out Accuracy:** **96.0% (96/100)**, **Macro-F1: 0.960** (`HCM` 20/20 F1 `1.000`, `NOR` 20/20 F1 `0.976`, `RV` 19/20 F1 `0.974`, `MINF` 19/20 F1 `0.927`, `DCM` 18/20 F1 `0.923`).
+- Full cohort audit & AHA 16-segment Bull's-Eye maps for all 5 groups: [`results/clinical/cohort_audit_100/CLINICAL_AUDIT.md`](results/clinical/cohort_audit_100/CLINICAL_AUDIT.md).
+
+### 3. Retrospective k-t Undersampled MRI (`R = 4×`), Noise Rejection & 20k-Step Neural Fields (`patient051`)
+
+- **4× k-t k-space reconstruction:** `Gavish–Donoho POCS` achieves **`31.68 dB`** heart PSNR (**`+5.26 dB`** vs zero-filled `26.42 dB`, **`+1.70 dB`** vs linear k-t `29.98 dB`, SSIM `0.947`, 26 s); residual `kspace_kplanes_inr` reaches **`30.45 dB`** (`+4.03 dB`), beating both linear k-t and `Otazo L+S` (`30.04 dB`). ([`kspace_benchmark.md`](results/patient051/kspace_benchmark_gpu/kspace_benchmark.md))
+- **Controlled Rician denoising:** `Gavish–Donoho Optimal Shrinkage` gains **`+2.42 dB`** at $\sigma=0.04$ (`27.96 → 30.38 dB`, SSIM `0.916`) and **`+4.42 dB`** at $\sigma=0.08$ (`22.03 → 26.45 dB`, SSIM `0.834`) in 0.5 s with zero hand-tuned parameters.
+- **Hidden-frame E2 (`stride=4`, 20k GPU steps):** `siren_periodic_varpro_reg` improves solo SIREN from `28.88` to **`29.19 dB`** (matching linear interpolation `29.23 dB` at 16× crop compression); **`blend_wire_gabor`** sets the project best at **`29.83 dB`** heart / `34.02 dB` crop / `t_err = 3.16`. ([`matrix_benchmark.md`](results/patient051/matrix_upgrade_20k_gpu/matrix_benchmark.md))
+- **Reptile Meta-Learning (33 train / 4 held-out patients):** **3–4× faster adaptation** (`+2.13` to `+4.32 dB` at step 100 on 4/4 unseen patients), beats linear interpolation **alone** on `patient022` (`25.90` vs `25.34 dB`), prevents late overfitting on `patient041` (`+1.90 dB` with VarPro + $\partial_t^2$), and improves 20 mm hidden-slice E1 by up to **`+1.80 dB`**. ([`META_BENCHMARK.md`](results/meta_learning/META_BENCHMARK.md))
+- **Adaptive 3D geometry (37 ACDC patients):** replacing the legacy global threshold with slice-adaptive GMM + LV papillary inclusion lifts LV Dice ED from `0.859 → 0.942` (37/37 patients), cuts LV HD95 `6.93 → 2.64 mm`, and reduces RV |EF err| `22.78 → 15.49 pp`. ([`ADAPTIVE_GEOMETRY.md`](results/multi_patient/adaptive_geometry/ADAPTIVE_GEOMETRY.md))
+
+Full technical summary of all experiments: **[`docs/UPGRADE_REPORT.md`](docs/UPGRADE_REPORT.md)** · Design log (D-001…D-023): **[`docs/DECISIONS.md`](docs/DECISIONS.md)**.
+
+---
+
+## Repository Structure
+
+```text
+CARDIAC_CI_NRI/
+├── src/inr4d/
+│   ├── data/          # ACDC NIfTI loader, CoordinateDataset, robust Normaliser, k-t k-space simulator & POCS/L+S
+│   ├── matrix/        # Golub & Van Loan: Casorati SVD, Gavish-Donoho, MP-PCA, RPCA L+S, 4D HOSVD, weight SVD
+│   ├── models/        # SIREN, FourierMLP, WIRE, LowRankSIREN (Fourier/PCHIP), K-Planes, DiffeomorphicMotion, MultiHead, CardiacUNet2D
+│   ├── training/      # Device-resident TensorSampler, VarPro, d2/dt2 reg, Reptile meta-learning, 4D mass-conserving Fusion
+│   ├── clinical/      # BSA volumetry, PER/PFR, AHA 16-segment mechanics & Bull's-Eye plots, LOPO diagnosis classifier
+│   ├── evaluation/    # PSNR/SSIM/temporal error, Dice/HD95/ASSD, linear / k-t PCA / SVT baselines
+│   └── viz/           # Figures, marching cubes + Taubin smoothing, adaptive GMM segmentation, offline WebGL 4D viewer
+├── scripts/           # Reproducible CLI runners for every benchmark and 4D heart rendering
+├── notebooks/         # 01 exploration, 02/03 Colab GPU, 04 Kaggle 100-patient E2E GPU notebook
+├── models/            # Pre-trained checkpoints: patient051(_z05)/field.pt, meta/reptile_siren.pt, unet/cardiac_unet2d.pt
+├── results/           # Tables, JSON logs, PNG figures, AHA Bull's-Eye maps, 15 dashboards, interactive heart_4d.html
+├── tests/             # 46 unit & integration tests (pytest -q)
+└── docs/              # UPGRADE_REPORT.md, DECISIONS.md, PROJECT_PLAN.md, CONTRIBUTIONS.md, REFERENCES.md
+```
+
+---
+
+## Quick Start
+
+### 1. Clone & Install
+
+Python 3.10–3.14 (CPU works everywhere; CUDA/XPU auto-detected via `--device auto`).
 
 ```bash
-git clone https://github.com/ultralightbeat/cardiac-inr.git
-cd cardiac-inr
+git clone https://github.com/stateofdecay23132-coder/CARDIAC_CI_NRI.git
+cd CARDIAC_CI_NRI
 ```
-or on GitHub: **Code → Download ZIP** and unzip.
 
-## 3. Download the dataset
-**Option A (recommended): the 16 ACDC patients used in our report** — If you want to use the complete patient data, you can directly utilize the automatic download script we previously wrote. In the terminal (command line), input:
+- **Windows:** double-click `setup.bat` (or `powershell -ExecutionPolicy Bypass -File setup.ps1`)
+- **Linux / macOS:** `bash setup.sh`
+- **Manual:**
+  ```bash
+  python -m venv .venv
+  # activate .venv, then:
+  pip install -r requirements.txt
+  pip install -e . --no-deps
+  pytest -q   # should report 46 passed
+  ```
+
+### 2. Dataset (ACDC, MICCAI 2017)
+
+Data are never committed to git (per ACDC terms). Mandatory citation: O. Bernard et al., *IEEE Trans. Med. Imag.* 37(11), 2018.
+
+- **Full 100-patient ACDC dataset (recommended for clinical / Kaggle runs):**
+  <https://www.kaggle.com/datasets/samdazel/automated-cardiac-diagnosis-challenge-miccai17>
+  Unzip patient folders into `data/acdc/patient001/` … `data/acdc/patient100/` (`.nii` and `.nii.gz` both work).
+- **Subset downloader:** `.venv\Scripts\python scripts\download_data.py` (or `python scripts/download_data.py`).
+
+### 3. Cloud GPU Notebooks (Zero Local GPU Needed)
+
+- **Kaggle GPU (Free 30 hrs/wk T4 x2, built-in 100-patient ACDC):** [`notebooks/04_kaggle_clinical_e2e.ipynb`](notebooks/04_kaggle_clinical_e2e.ipynb)
+- **Google Colab GPU (T4, 20k-step Matrix/INR/k-space/Reptile/4D Heart):** [`notebooks/03_colab_gpu_upgrade.ipynb`](notebooks/03_colab_gpu_upgrade.ipynb)
+
+### 4. CLI Scripts
+
+Every training/evaluation script accepts `--device auto|cpu|cuda|xpu`.
 
 ```bash
-.venv\Scripts\python scripts\download_data.py
+# End-to-end zero-label clinical pipeline (Full & 4x k-t accelerated MRI)
+python scripts/run_clinical_cohort_audit.py          # 5-class LOPO diagnosis + AHA 16-segment Bull's-Eye
+python scripts/train_unet.py --device cuda           # train zero-label 2D Cardiac U-Net (strict patient split)
+python scripts/run_clinical_e2e.py --device cuda     # 4x k-t -> GD-POCS -> U-Net -> 4D Meta-INR Fusion + dashboards
+
+# Matrix theory, k-space, meta-learning, and upgraded INRs
+python scripts/run_matrix_benchmark.py               # Outlier audit, Rician denoising, E2 (VarPro/WIRE/LowRank/KPlanes/Motion), Weight SVD
+python scripts/run_kspace_benchmark.py               # Retrospective k-t MRI (R=4x, 8x: GD-POCS, Otazo L+S, residual k-space INR)
+python scripts/run_meta_benchmark.py --device cuda   # Reptile meta-learning across ACDC cohorts
+python scripts/run_adaptive_geometry_benchmark.py    # Slice-adaptive GMM + papillary inclusion & MultiHead 4D field
+
+# 4D interactive WebGL beating heart & legacy v1.0 baseline pipeline
+python scripts/render_4d.py --train --z-scale 0.5    # produces results/<patient>/final/heart4d/heart_4d.html + .obj + GIFs
+python scripts/pipeline.py --patient data/acdc/patient051 --preset quick
+python scripts/run_experiments.py --help
+pytest -q
 ```
 
-**Option B : the 16 ACDC patients used in our report** — `Group4_Dataset_ACDC_16patients.zip`
-(private link in the submission e-mail). Unzip it **into the project folder**, so that the files end up in
-`data/acdc/patient051/patient051_4d.nii` etc.:
+---
 
-```bash
-unzip ~/Downloads/Group4_Dataset_ACDC_16patients.zip -d .
-```
+## Interactive 4D Heart & Legacy Course Archive
 
-**Option C: the full ACDC dataset** (150 patients), e.g. on Kaggle:
-<https://www.kaggle.com/datasets/samdazel/automated-cardiac-diagnosis-challenge-miccai17>.
-Inside there is one folder per patient, `patient001` … `patient150`; `.nii.gz` files work unchanged.
+- **Upgraded 4D beating heart (`z_scale=0.5`, 20k GPU steps):** open [`results/patient051/final/heart4d_z05/heart_4d.html`](results/patient051/final/heart4d_z05/heart_4d.html) locally in any browser (offline WebGL, no server needed).
+- **Legacy v1.0 course submission archive:** [`submission/`](submission/) (original Beihang Group 4 presentation & guides) and [`results/patient051/SUMMARY.md`](results/patient051/SUMMARY.md) / [`results/multi_patient/MULTI_PATIENT.md`](results/multi_patient/MULTI_PATIENT.md).
 
-Data source and mandatory citation: ACDC, MICCAI 2017 — O. Bernard et al., IEEE Trans. Med. Imag. 37(11), 2018.
-The data are never committed to this repository.
-
-## 4. Put patients into the project
-
-With option A this is already done. With option B copy **any patient folder** (the whole folder) into `data/acdc/`:
-
-```
-cardiac-inr/
-└── data/
-    └── acdc/
-        └── patient051/
-            ├── patient051_4d.nii(.gz)
-            ├── patient051_frame01_gt.nii(.gz)
-            ├── ...
-            └── Info.cfg
-```
-
-## 5. Install
-
-Windows: double-click **`setup.bat`**. Linux / macOS (incl. Apple Silicon): `bash setup.sh`.
-Wait for the line **`Ready.`** (3–10 min). It creates `.venv`, installs everything and runs the tests.
-
-## 6. Run
-
-Open a terminal in the project folder and run (replace `patient051` with your patient):
-
-```bat
-.venv\Scripts\python scripts\pipeline.py --patient data\acdc\patient051 --preset quick
-.venv\Scripts\python scripts\pipeline.py --patient data\acdc\patient051
-```
-Linux / macOS:
-```bash
-.venv/bin/python scripts/pipeline.py --patient data/acdc/patient051 --preset quick   # ~5 min check
-.venv/bin/python scripts/pipeline.py --patient data/acdc/patient051                  # main study
-```
-
-The main run takes about 1 hour on a laptop CPU. Finished when it prints `all done`.
-
-## 7. Results
-
-Saved to `results/patient051/`:
-
-- `SUMMARY.md` — all result tables
-- `final/heart4d/heart_4d.html` — interactive 3D beating heart (open in a browser)
-- `experiments/` — figures of all experiments
-
-The trained model is saved to `models/patient051/field.pt`.
-
-## Main findings (from the report)
-
-- A sine network (SIREN) is much better than an ordinary ReLU network of the same size, on every patient tested.
-- Slowing the network down along time (time coordinate × 0.1 inside the model) is the most important single choice.
-- Alone, the network is slightly behind linear interpolation; an even mix of both is better than interpolation
-  on all 14 new patients.
-- The network stores the heart region with about 16× and the whole scan with about 86× fewer numbers.
-- The 3D heart gives a left-ventricle ejection fraction close to the experts' (42.7 % vs 43.6 %, patient 051).
-
-Details: `results/patient051/SUMMARY.md`, `results/multi_patient/MULTI_PATIENT.md`.
-
-## More scripts
-
-```bash
-python scripts/run_experiments.py --help     # single experiments (SIREN, LowRankSIREN, K-Planes, WIRE, VarPro, reg)
-python scripts/run_patients.py               # the 14 held-out patients of the report
-python scripts/render_4d.py --train          # final field + 3D/4D heart (with --z-scale)
-python scripts/run_matrix_benchmark.py       # Golub & Van Loan matrix theory, noise rejection, VarPro & weight SVD
-python scripts/run_kspace_benchmark.py       # retrospective k-t undersampled MRI (R=4x, 8x: Gavish-Donoho POCS, L+S, INR)
-python scripts/run_adaptive_geometry_benchmark.py  # slice-adaptive GMM + papillary-inclusion & MultiHead 4D segmentation
-python scripts/run_meta_benchmark.py               # Reptile meta-learning across ACDC patients
-python scripts/run_clinical_cohort_audit.py        # AHA 16-segment Bull's-Eye + LOPO pathology diagnosis
-python scripts/train_unet.py                       # train zero-label 2D cardiac U-Net (strict patient split)
-python scripts/run_clinical_e2e.py                 # end-to-end 4x k-t -> GD-POCS -> U-Net -> 4D Meta-INR Fusion
-pytest -q                                          # tests
-```
-Every script accepts `--device auto|cpu|cuda|xpu`.
-
-Project plan: [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) · Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md) ·
-Upgrade report: [`docs/UPGRADE_REPORT.md`](docs/UPGRADE_REPORT.md) · References: [`docs/REFERENCES.md`](docs/REFERENCES.md)
+Project plan: [`docs/PROJECT_PLAN.md`](docs/PROJECT_PLAN.md) · Decisions: [`docs/DECISIONS.md`](docs/DECISIONS.md) · Upgrade report: [`docs/UPGRADE_REPORT.md`](docs/UPGRADE_REPORT.md) · Contributions: [`docs/CONTRIBUTIONS.md`](docs/CONTRIBUTIONS.md) · References: [`docs/REFERENCES.md`](docs/REFERENCES.md)

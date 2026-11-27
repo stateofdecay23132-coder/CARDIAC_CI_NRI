@@ -1,24 +1,38 @@
-# Settings used in the report (patient051). The scripts take command-line arguments; this file
-# documents the defaults (see scripts/pipeline.py --preset full and docs/DECISIONS.md).
+# Default configuration for cardiac-inr4d (v2.0).
+# Scripts also accept CLI flags overriding these values (see README.md and docs/DECISIONS.md).
 seed: 0
 data:
   root: data/acdc
   patient: patient051
-  crop_padding_px: 12          # in-plane crop around the expert-labelled heart
+  crop_padding_px: 12
+  normalisation_percentiles: [0.0, 99.5]   # robust percentile scaling (see D-016)
 model:
-  name: siren
+  name: siren                              # siren | wire | lowrank | kplanes | motion | relu | fourier
   hidden_features: 256
-  hidden_layers: 3             # 198,913 parameters with a 4-D input
+  hidden_layers: 3
   first_omega_0: 30.0
   hidden_omega_0: 30.0
-  time_encoding: scaled        # raw | scaled | periodic
+  time_encoding: periodic_matched          # raw | scaled | periodic | periodic_matched
   time_scale: 0.1
+  z_scale: 0.5                             # suppresses inter-slice ringing (see D-011, D-016)
 training:
   optimizer: adam
-  lr: 1.0e-4                   # cosine decay to 1.0e-5
+  lr: 1.0e-4                               # cosine decay to 1.0e-5
   batch_size: 16384
   steps: 20000
+  importance_sampling: true                # motion-weighted voxel sampling
+  varpro_every: 5000                       # Golub-Pereyra Variable Projection (0 = off)
+  reg_t2: 2.0e-5                           # interior d2/dt2 smoothness penalty
+matrix:
+  denoiser: gavish_donoho_optimal_shrink   # exact Marchenko-Pastur median (see D-017)
+  kspace_accel: 4.0                        # retrospective variable-density k-t acceleration
+  pocs_iters: 30
+clinical:
+  unet_spacing_mm: 1.5
+  unet_size_px: 192
+  fusion_steps: 2500
+  fusion_mass_weight: 2.0                  # myocardial mass conservation regulariser (see D-022)
 evaluation:
-  e1: every second slice hidden (1, 3, 5, 7)
-  e2: every second frame hidden; sparse variant keeps every 4th frame
-  metrics: [psnr, ssim, psnr_heart]
+  e1: every second slice hidden (20 mm gap)
+  e2: every 4th frame + last kept (stride 4)
+  metrics: [psnr, ssim, psnr_heart, dice, hd95, ef_err, myo_mass_cv, aha16, lopo_acc]

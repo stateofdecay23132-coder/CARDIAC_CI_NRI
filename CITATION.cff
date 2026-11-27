@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software or build on this work, please cite it as below."
-title: "cardiac-inr: Neural Fields for Continuous Cardiac Cine-MRI"
+title: "cardiac-inr4d: Matrix Theory, Meta-INR, and Zero-Label 4D Clinical Cardiac Cine-MRI"
 type: software
 authors:
   - family-names: Bezborodnikov
@@ -18,17 +18,25 @@ authors:
   - family-names: Liu
     given-names: Jianxiang
     affiliation: Beihang University
-repository-code: "https://github.com/ultralightbeat/cardiac-inr"
+repository-code: "https://github.com/stateofdecay23132-coder/CARDIAC_CI_NRI"
 abstract: >-
-  A per-patient sine-activated neural field (SIREN) that represents a cardiac
-  cine-MRI scan as one continuous function of position and time, evaluated on
-  hidden frames and slices of the public ACDC dataset, with a 4D heart model
-  and an ejection-fraction check.
+  An end-to-end 4D cardiac cine-MRI framework combining Golub-Van Loan matrix
+  theory (Casorati SVD, Gavish-Donoho optimal singular value shrinkage, MP-PCA,
+  Otazo L+S, 4x k-t POCS), upgraded implicit neural representations (periodic
+  SIREN with VarPro, WIRE, LowRankSIREN, K-Planes, Reptile meta-learning), and a
+  zero-label clinical pipeline (2D Cardiac U-Net + mass-conserving 4D Meta-INR
+  Fusion, AHA 16-segment Bull's-Eye mechanics, PER/PFR, and 5-class ACDC
+  pathology diagnosis validated on 100 patients).
 keywords:
   - neural fields
   - implicit neural representation
   - SIREN
   - cardiac MRI
   - cine-MRI
-version: 1.0.0
-date-released: "2026-11-02"
+  - matrix theory
+  - Gavish-Donoho
+  - meta-learning
+  - k-space reconstruction
+  - ACDC
+version: 2.0.0
+date-released: "2026-11-27"
