@@ -171,7 +171,7 @@ Full cohort report & AHA Bull's-Eye diagrams: `results/clinical/cohort_audit/CLI
 Implemented a complete clinical translation stack targeting cardiologist-actionable metrics without test-time manual labels:
 - **Clinical Biomarker Engine** (`src/inr4d/clinical/biomarkers.py`): BSA-indexed volumetry (`LV/RV EDVi, ESVi, EF`), myocardial mass & physical conservation (`CV%`), full-cycle dynamics (**PER / PFR**), and anatomically oriented **AHA 16-segment** wall thickness (mm) + % systolic wall thickening + regional akinesia fraction.
 - **Cardiology Visualisation** (`src/inr4d/clinical/bullseye.py`): 2-panel AHA 16-segment Bull's-Eye plots + 1-page clinical dashboards.
-- **Zero-Label 2D Cardiac U-Net + 4D Meta-INR Fusion** (`src/inr4d/models/unet2d.py`, `src/inr4d/training/fusion4d.py`, `scripts/run_clinical_e2e.py`): fuses Gavish–Donoho POCS 4× accelerated MRI + zero-label U-Net probabilities into an isotropic cyclic 4D field with an explicit **myocardial mass conservation regulariser** ($\operatorname{Var}_t(\mathbb{E}_x[p^{\text{MYO}}(x,t)])$).
+- **Zero-Label 2D Cardiac U-Net + 4D Meta-INR Fusion** (`src/inr4d/models/unet2d.py`, `src/inr4d/training/fusion4d.py`, `scripts/run_clinical_e2e.py`): fuses Gavish–Donoho POCS 4× accelerated MRI + zero-label U-Net probabilities into an isotropic cyclic 4D field with an explicit **myocardial mass conservation regulariser** ($\mathrm{Var}_t(\mathbb{E}_x[p^{\mathrm{MYO}}(x,t)])$).
 - **Turnkey Kaggle GPU Notebook** (`notebooks/04_kaggle_clinical_e2e.ipynb`): runs the full 100-patient 5-class ACDC benchmark (`NOR, MINF, DCM, HCM, RV`) on Kaggle's free T4/P100 GPU.
 
 ### Strict Leave-One-Patient-Out Automated Pathology Diagnosis (Full 100-Patient ACDC Cohort, All 5 Classes)
