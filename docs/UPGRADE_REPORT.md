@@ -206,3 +206,37 @@ Zero-Label `CardiacUNet2D` trained on 85 ACDC patients, evaluated with **ZERO ma
 1. Naive 4× acceleration severely corrupts anatomy (MYO Dice `−0.102`, RV Dice `−0.143`, MYO mass error `8.90%`, curve flicker `2.2×` worse).
 2. **Gavish–Donoho POCS** restores LV/MYO/RV Dice to within `0.004–0.010` of a full 1× slow MRI scan (`+0.136` on RV!).
 3. **4D Meta-INR Fusion with Myocardial Mass Conservation** achieves the **lowest myocardial mass variation (`4.41%`)** and **smoother volume curves (`0.0397`) than even the full 1× 2D U-Net (`0.0420`)**, while matching the full-scan **5-class diagnosis accuracy (`87%`, 13/15)** at **4× scanner speed and zero manual contouring**.
+
+---
+
+## 9. External Zero-Shot Cross-Vendor Validation on M&Ms (2020) & M&Ms-2 (2021)
+
+To prove multi-centre, multi-vendor generalisation without single-dataset overfitting, the **exact ACDC-trained pipeline** (`models/unet/cardiac_unet2d.pt` + `models/meta/reptile_siren.pt` — trained **exclusively on Siemens scans from Dijon, France**) was evaluated **strictly zero-shot** (no fine-tuning, no vendor adaptation, zero manual labels at inference) across **32 external patients** from two independent multi-centre challenges spanning **4 MRI vendors (Canon, GE, Philips, Siemens)** and unseen pathologies (`ARR`, `ARV`, `CIA`, `TRI`, `Other`) at both `1×` and `4×` k-t acceleration (`notebooks/05_kaggle_mnms_cross_vendor.ipynb`).
+
+### 9.1 Combined External Cohort (`n = 32`: 20 M&Ms-1 + 12 M&Ms-2)
+
+| Pipeline (**strictly zero-shot, trained ONLY on ACDC**) | LV Dice ED | MYO Dice ED | RV Dice ED | LV \|EF err\| mean / med (pp) | MYO Mass CV (%) ↓ | LV Roughness ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| `full_unet2d` (1× full scan) | 0.929 | 0.802 | 0.875 | 6.14 / 4.98 | 5.64% | 0.0444 |
+| `full_4d_fusion` (1× + 4D Meta-INR Fusion) | **0.929** | **0.802** | **0.876** | **5.88** / 5.25 | **5.25%** ($p=4.9\times 10^{-5}$) | **0.0347** ($p=6.5\times 10^{-9}$) |
+| `kt4x_zerofilled_unet2d` (naive 4× scan) | 0.907 | 0.747 | 0.796 | 6.67 / 4.64 | 7.99% | 0.0681 |
+| `kt4x_gd_pocs_unet2d` (+Gavish–Donoho POCS) | **0.917** | **0.782** | **0.865** | 6.72 / 5.34 | 6.27% | 0.0448 |
+| **`kt4x_gd_pocs_4d_fusion` (FULL 4× SYSTEM)** | 0.915 | **0.780** ($p=2.8\times 10^{-5}$) | **0.862** ($p=5.4\times 10^{-5}$) | 6.87 / 5.21 | **5.77%** ($p=7.7\times 10^{-4}$) | **0.0374** ($p=9.6\times 10^{-8}$) |
+
+*(All $p$-values are paired two-sided Wilcoxon signed-rank tests across $n=32$ external patients: `kt4x_gd_pocs_4d_fusion` vs `kt4x_zerofilled_unet2d`, and `full_4d_fusion` vs `full_unet2d`. Adding 4D Meta-INR Fusion onto `kt4x_gd_pocs_unet2d` also significantly reduces MYO Mass CV $p=7.4\times 10^{-5}$ and LV Roughness $p=3.6\times 10^{-7}$.)*
+
+### 9.2 Per-Vendor Zero-Shot Generalisation (Unseen Canon / GE / Philips / External Siemens)
+
+- **M&Ms-1 (`n = 20`, 5 per vendor, [`results/clinical/cross_vendor_mnms1/CROSS_VENDOR_MNMS.md`](../results/clinical/cross_vendor_mnms1/CROSS_VENDOR_MNMS.md)):**
+  - **Canon (100% unseen vendor):** Full 4× system **beats even 1× full scan** on every metric — LV `0.912` (vs `0.910`), RV `0.873` (`+0.084` vs naive 4× `0.789`, beating 1× `0.849`), LV `|EF err|` `3.52 pp` (vs `3.74 pp`), MYO CV `3.17%` (vs `3.67%`), LV roughness `0.0306` (vs `0.0466`).
+  - **GE (100% unseen vendor):** 4× Full System hits LV `0.941`, MYO `0.828`, RV `0.842` (`+0.061` vs naive 4×), MYO CV `3.67%` (better than 1× `3.88%`).
+  - **Philips (100% unseen vendor):** 4× Full System hits LV `0.931`, MYO `0.795`, RV `0.896` (`+0.046` vs naive 4×), MYO CV `4.90%` (better than 1× `5.11%`), roughness `0.0442` (smoother than 1× `0.0469`).
+- **M&Ms-2 (`n = 12`, 4 per vendor, unseen RV/congenital pathologies, [`results/clinical/cross_vendor_mnms2/CROSS_VENDOR_MNMS.md`](../results/clinical/cross_vendor_mnms2/CROSS_VENDOR_MNMS.md)):**
+  - **Philips (`n = 4`):** 4× Full System reaches LV **`0.950`** (beating 1× `0.947`), MYO `0.840`, RV `0.898`, MYO CV `3.17%`, roughness `0.0332`.
+  - **GE (`n = 4`):** 4× Full System reaches LV `0.937`, RV **`0.892`** (beating 1× `0.884`), MYO CV `7.07%` (better than 1× `7.78%`).
+
+### 9.3 Label-Free Physics Quality Control (QC) Discovery
+
+Crucially, the myocardial mass conservation metric (`MYO Mass CV`) acts as a **zero-label automatic failure detector** under domain shift:
+- **QC-Pass (`MYO Mass CV <= 10%`, 29/32 external scans):** mean LV `|EF err|` = **`5.37 pp`** (median **`5.05 pp`**).
+- **QC-Flag (`MYO Mass CV > 10%`, 3/32 scans — `B0I2Z0` 17.9%, `L1Q9V8` 24.0%, `192` 16.3%):** mean LV `|EF err|` = **`21.41 pp`** (4× larger error — flagging all three severe out-of-distribution failures automatically without ground truth).

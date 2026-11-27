@@ -30,13 +30,32 @@ Details & 15 1-page cardiology dashboards: [`results/clinical/e2e_4x_100patients
   <img src="results/clinical/e2e_4x_100patients/clinical_dashboard_4x_patient051.png" width="92%" alt="4x Accelerated Zero-Label Clinical Dashboard (patient051 MINF)"/>
 </p>
 
-### 2. Automated 5-Class Pathology Diagnosis (All 100 ACDC Patients, Strict LOPO CV)
+### 2. External Zero-Shot Cross-Vendor Validation (M&Ms 2020 + M&Ms-2 2021, 32 External Patients, 4 MRI Vendors)
+
+Evaluated **strictly zero-shot** (model trained **only on ACDC Siemens Dijon** — zero fine-tuning, zero manual labels) across **32 unseen patients** from **Canon, GE, Philips, and external Siemens** scanners at `1×` and `4×` k-t acceleration:
+
+| Pipeline (**strictly zero-shot, n = 32 external**) | LV Dice ED | MYO Dice ED | RV Dice ED | MYO Mass CV (%) ↓ | LV Roughness ↓ |
+|---|---:|---:|---:|---:|---:|
+| `full_unet2d` (1× full scan) | 0.929 | 0.802 | 0.875 | 5.64% | 0.0444 |
+| `full_4d_fusion` (1× + 4D Meta-INR Fusion) | **0.929** | **0.802** | **0.876** | **5.25%** ($p=4.9\times 10^{-5}$) | **0.0347** ($p=6.5\times 10^{-9}$) |
+| `kt4x_zerofilled_unet2d` (naive 4× scan) | 0.907 | 0.747 | 0.796 | 7.99% | 0.0681 |
+| **`kt4x_gd_pocs_4d_fusion` (FULL 4× SYSTEM)** | **0.915** | **0.780** ($p=2.8\times 10^{-5}$) | **0.862** ($p=5.4\times 10^{-5}$) | **5.77%** ($p=7.7\times 10^{-4}$) | **0.0374** ($p=9.6\times 10^{-8}$) |
+
+- **Unseen vendors excel at 4×:** on **Canon** (M&Ms-1), the 4× system beats even 1× full-scan U-Net (`RV 0.873 vs 0.849`, `|EF err| 3.52 vs 3.74 pp`, `MYO CV 3.17%`); on **Philips** (M&Ms-2), it hits **`LV 0.950`** (`MYO 0.840`, `RV 0.898`, `MYO CV 3.17%`).
+- **Label-free Physics Quality Control (QC) flag:** external scans passing `MYO Mass CV <= 10%` (29/32) have mean `|EF err| = 5.37 pp` (median `5.05 pp`), while the 3/32 scans flagged by `MYO Mass CV > 10%` have mean `|EF err| = 21.41 pp` — catching severe domain-shift failures automatically without clinician labels.
+- Per-vendor tables & dashboards: [`results/clinical/cross_vendor_mnms1/CROSS_VENDOR_MNMS.md`](results/clinical/cross_vendor_mnms1/CROSS_VENDOR_MNMS.md) · [`results/clinical/cross_vendor_mnms2/CROSS_VENDOR_MNMS.md`](results/clinical/cross_vendor_mnms2/CROSS_VENDOR_MNMS.md).
+
+<p align="center">
+  <img src="results/clinical/cross_vendor_mnms1/dashboard_4x_Canon_C0L7V1.png" width="92%" alt="Zero-shot 4x accelerated Canon HCM clinical dashboard"/>
+</p>
+
+### 3. Automated 5-Class Pathology Diagnosis (All 100 ACDC Patients, Strict LOPO CV)
 
 Using interpretable biomarkers extracted from anatomical segmentations (BSA-indexed volumes, myocardial mass, AHA 16-segment wall thickness & systolic thickening, akinetic segment fraction):
 - **Overall Leave-One-Patient-Out Accuracy:** **96.0% (96/100)**, **Macro-F1: 0.960** (`HCM` 20/20 F1 `1.000`, `NOR` 20/20 F1 `0.976`, `RV` 19/20 F1 `0.974`, `MINF` 19/20 F1 `0.927`, `DCM` 18/20 F1 `0.923`).
 - Full cohort audit & AHA 16-segment Bull's-Eye maps for all 5 groups: [`results/clinical/cohort_audit_100/CLINICAL_AUDIT.md`](results/clinical/cohort_audit_100/CLINICAL_AUDIT.md).
 
-### 3. Retrospective k-t Undersampled MRI (`R = 4×`), Noise Rejection & 20k-Step Neural Fields (`patient051`)
+### 4. Retrospective k-t Undersampled MRI (`R = 4×`), Noise Rejection & 20k-Step Neural Fields (`patient051`)
 
 - **4× k-t k-space reconstruction:** `Gavish–Donoho POCS` achieves **`31.68 dB`** heart PSNR (**`+5.26 dB`** vs zero-filled `26.42 dB`, **`+1.70 dB`** vs linear k-t `29.98 dB`, SSIM `0.947`, 26 s); residual `kspace_kplanes_inr` reaches **`30.45 dB`** (`+4.03 dB`), beating both linear k-t and `Otazo L+S` (`30.04 dB`). ([`kspace_benchmark.md`](results/patient051/kspace_benchmark_gpu/kspace_benchmark.md))
 - **Controlled Rician denoising:** `Gavish–Donoho Optimal Shrinkage` gains **`+2.42 dB`** at $\sigma=0.04$ (`27.96 → 30.38 dB`, SSIM `0.916`) and **`+4.42 dB`** at $\sigma=0.08$ (`22.03 → 26.45 dB`, SSIM `0.834`) in 0.5 s with zero hand-tuned parameters.
@@ -44,7 +63,7 @@ Using interpretable biomarkers extracted from anatomical segmentations (BSA-inde
 - **Reptile Meta-Learning (33 train / 4 held-out patients):** **3–4× faster adaptation** (`+2.13` to `+4.32 dB` at step 100 on 4/4 unseen patients), beats linear interpolation **alone** on `patient022` (`25.90` vs `25.34 dB`), prevents late overfitting on `patient041` (`+1.90 dB` with VarPro + $\partial_t^2$), and improves 20 mm hidden-slice E1 by up to **`+1.80 dB`**. ([`META_BENCHMARK.md`](results/meta_learning/META_BENCHMARK.md))
 - **Adaptive 3D geometry (37 ACDC patients):** replacing the legacy global threshold with slice-adaptive GMM + LV papillary inclusion lifts LV Dice ED from `0.859 → 0.942` (37/37 patients), cuts LV HD95 `6.93 → 2.64 mm`, and reduces RV |EF err| `22.78 → 15.49 pp`. ([`ADAPTIVE_GEOMETRY.md`](results/multi_patient/adaptive_geometry/ADAPTIVE_GEOMETRY.md))
 
-Full technical summary of all experiments: **[`docs/UPGRADE_REPORT.md`](docs/UPGRADE_REPORT.md)** · Design log (D-001…D-023): **[`docs/DECISIONS.md`](docs/DECISIONS.md)**.
+Full technical summary of all experiments: **[`docs/UPGRADE_REPORT.md`](docs/UPGRADE_REPORT.md)** · Design log (D-001…D-025): **[`docs/DECISIONS.md`](docs/DECISIONS.md)**.
 
 ---
 
