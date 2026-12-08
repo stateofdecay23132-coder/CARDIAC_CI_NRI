@@ -1,0 +1,185 @@
+"""Supervised Unrolled 2D+t Variational Network (VarNet-2D+t) Baseline for In-Dist vs OOD Comparison.
+
+Implements a compact, clean physics-guided unrolled complex multi-coil cine-MRI network
+(following Hammernik et al. MRM 2018 / Sriram et al. E2E-VarNet MICCAI 2020 adapted to 2D+t):
+
+    x^{(k+1)} = x^{(k)} - eta_k * A^H (A x^{(k)} - y) - R_k(x^{(k)})
+
+where `R_k` is a complex-valued (2-channel real/imag) lightweight 2D+t spatiotemporal
+residual ConvNet with circular temporal padding (respecting cardiac periodicity) and
+instance normalisation (for scale invariance across scanners).
+
+Purpose in our IEEE TMI benchmark:
+  Trained STRICTLY on in-distribution high-field scans (1.5T Sola + 3.0T Prisma, R=4x VISTA),
+  then evaluated BOTH in-distribution AND out-of-distribution (unseen 0.55T low-field scanner,
+  unseen R=8x/12x acceleration, unseen VD-Cartesian trajectory) to contrast supervised OOD
+  fragility against our training-free, parameter-free `LLR-GD-FISTA`.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from inr4d.recon.multicoil import MultiCoilKTOperator
+from inr4d.recon.vamp import kt_linear_multicoil_recon
+
+
+class _SpatioTemporalBlock(nn.Module):
+    """Lightweight residual 2D+t complex denoiser (2ch -> C -> C -> 2ch) with periodic time padding."""
+
+    def __init__(self, channels: int = 24):
+        super().__init__()
+        self.c1 = nn.Conv3d(2, channels, kernel_size=(3, 3, 3), padding=(0, 1, 1))
+        self.g1 = nn.GroupNorm(4, channels)
+        self.c2 = nn.Conv3d(channels, channels, kernel_size=(3, 3, 3), padding=(0, 1, 1))
+        self.g2 = nn.GroupNorm(4, channels)
+        self.c3 = nn.Conv3d(channels, channels, kernel_size=(3, 3, 3), padding=(0, 1, 1))
+        self.g3 = nn.GroupNorm(4, channels)
+        self.out = nn.Conv3d(channels, 2, kernel_size=1)
+        # Small residual init so cascade starts close to data-consistent initialisation
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def _pad_t(self, x: torch.Tensor) -> torch.Tensor:
+        # Circular padding along temporal axis (dim=2: [B, C, T, H, W])
+        return torch.cat([x[:, :, -1:, :, :], x, x[:, :, :1, :, :]], dim=2)
+
+    def forward(self, x_hwt: torch.Tensor) -> torch.Tensor:
+        # x_hwt: complex [H, W, T]
+        H, W, T = x_hwt.shape
+        # Per-scan RMS normalisation for scale robustness across 0.55T..3T
+        scale = torch.sqrt((x_hwt.real ** 2 + x_hwt.imag ** 2).mean()).clamp(min=1e-6)
+        xn = x_hwt / scale
+        # [1, 2, T, H, W]
+        inp = torch.stack([xn.real.permute(2, 0, 1), xn.imag.permute(2, 0, 1)], dim=0).unsqueeze(0)
+        h = F.silu(self.g1(self.c1(self._pad_t(inp))))
+        h = F.silu(self.g2(self.c2(self._pad_t(h))))
+        h = F.silu(self.g3(self.c3(self._pad_t(h))))
+        delta = self.out(h).squeeze(0)                         # [2, T, H, W]
+        out_c = torch.complex(delta[0].permute(1, 2, 0), delta[1].permute(1, 2, 0))
+        return out_c * scale
+
+
+class UnrolledVarNet2Dt(nn.Module):
+    """K-cascade unrolled multi-coil 2D+t Variational Network with learned DC step sizes."""
+
+    def __init__(self, num_cascades: int = 6, channels: int = 24):
+        super().__init__()
+        self.cascades = nn.ModuleList([_SpatioTemporalBlock(channels) for _ in range(num_cascades)])
+        self.dc_weights = nn.Parameter(torch.full((num_cascades,), 0.8, dtype=torch.float32))
+
+    def forward(self, x0: torch.Tensor, op: MultiCoilKTOperator, Ahy: torch.Tensor) -> torch.Tensor:
+        x = x0
+        for blk, eta in zip(self.cascades, self.dc_weights):
+            step = torch.sigmoid(eta)                          # bounded in (0, 1) for Lipschitz stability
+            grad_dc = op.normal(x) - Ahy
+            x = x - step * grad_dc - blk(x)
+        return x
+
+
+def train_varnet_2dt(
+    train_items: list[dict],
+    num_cascades: int = 6,
+    channels: int = 24,
+    epochs: int = 35,
+    lr: float = 2e-3,
+    device: str | torch.device = "cuda",
+    seed: int = 0,
+) -> tuple[UnrolledVarNet2Dt, dict]:
+    """Train UnrolledVarNet2Dt strictly on in-distribution complex multi-coil k-space items.
+
+    Each item in `train_items` must contain:
+      - `k_under` : complex64 [C, H, W, T]
+      - `mask`    : bool [H, W, T]
+      - `smaps`   : complex64 [C, H, W]
+      - `x_gt`    : complex64 [H, W, T] (same whitened coil basis)
+    """
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    dev = torch.device(device)
+    model = UnrolledVarNet2Dt(num_cascades=num_cascades, channels=channels).to(dev)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+
+    # Pre-build tensors & warm-starts on CPU (move one slice at a time to GPU for low VRAM)
+    prepared = []
+    for it in train_items:
+        x0 = kt_linear_multicoil_recon(it["k_under"], it["mask"], it["smaps"], device=dev)
+        prepared.append({
+            "x0": torch.as_tensor(x0, dtype=torch.complex64),
+            "k_under": torch.as_tensor(it["k_under"], dtype=torch.complex64),
+            "mask": torch.as_tensor(it["mask"], dtype=torch.bool),
+            "smaps": torch.as_tensor(it["smaps"], dtype=torch.complex64),
+            "x_gt": torch.as_tensor(it["x_gt"], dtype=torch.complex64),
+        })
+
+    t0 = time.time()
+    hist = {"epoch": [], "loss": []}
+    model.train()
+    for ep in range(1, epochs + 1):
+        frac = (ep - 1) / max(epochs - 1, 1)
+        cur_lr = (lr / 15.0) + 0.5 * (lr - lr / 15.0) * (1.0 + math.cos(math.pi * frac))
+        for g in opt.param_groups:
+            g["lr"] = cur_lr
+        order = rng.permutation(len(prepared))
+        ep_losses = []
+        for idx in order:
+            d = prepared[int(idx)]
+            x0 = d["x0"].to(dev)
+            y = d["k_under"].to(dev)
+            m = d["mask"].to(dev)
+            sm = d["smaps"].to(dev)
+            gt = d["x_gt"].to(dev)
+            op = MultiCoilKTOperator(sm, m)
+            Ahy = op.adjoint(y)
+
+            pred = model(x0, op, Ahy)
+            # Scale-invariant complex L1 + magnitude L1 loss (standard in fastMRI / CMRxRecon)
+            gt_norm = torch.sqrt((gt.real ** 2 + gt.imag ** 2).mean()).clamp(min=1e-6)
+            diff = (pred - gt) / gt_norm
+            loss_c = torch.mean(torch.sqrt(diff.real ** 2 + diff.imag ** 2 + 1e-8))
+            loss_m = F.l1_loss(pred.abs() / gt_norm, gt.abs() / gt_norm)
+            loss = 0.6 * loss_c + 0.4 * loss_m
+
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            ep_losses.append(float(loss.item()))
+
+        if ep == 1 or ep % max(epochs // 7, 1) == 0 or ep == epochs:
+            hist["epoch"].append(ep)
+            hist["loss"].append(float(np.mean(ep_losses)))
+            print(f"  [VarNet-2D+t] epoch {ep:2d}/{epochs}  loss={np.mean(ep_losses):.4f}  ({time.time()-t0:.1f}s)", flush=True)
+
+    model.eval()
+    return model, {"seconds": time.time() - t0, "history": hist, "n_train": len(prepared)}
+
+
+@torch.no_grad()
+def varnet_2dt_recon(
+    model: UnrolledVarNet2Dt,
+    k_under: np.ndarray,
+    mask: np.ndarray,
+    smaps: np.ndarray,
+    device: str | torch.device = "cuda",
+) -> dict:
+    """Zero-shot inference with trained UnrolledVarNet2Dt."""
+    t0 = time.time()
+    dev = torch.device(device)
+    model.eval().to(dev)
+    x0 = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
+    y = torch.as_tensor(k_under, dtype=torch.complex64, device=dev)
+    m = torch.as_tensor(mask, dtype=torch.bool, device=dev)
+    sm = torch.as_tensor(smaps, dtype=torch.complex64, device=dev)
+    op = MultiCoilKTOperator(sm, m)
+    pred = model(x0, op, op.adjoint(y))
+    return {
+        "reconstructed": pred.detach().cpu().numpy().astype(np.complex64),
+        "seconds": time.time() - t0,
+    }
