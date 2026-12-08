@@ -183,9 +183,12 @@ def estimate_coil_maps_walsh(
         v = v / nrm
     smaps = v.squeeze(-1).permute(2, 0, 1)                     # [C, H, W]
 
-    # Consistent global reference phase (align coil 0 phase to 0 at each pixel using smoothed virtual body coil)
-    ref_phase = torch.angle(smaps[0:1])
-    smaps = smaps * torch.exp(-1j * ref_phase)
+    # Consistent global reference phase via Virtual Body Coil (dominant coil singular vector):
+    # avoids phase singularities when coil 0 has a sensitivity null over the heart!
+    U_vbc, _, _ = torch.linalg.svd(img_t.reshape(C, H * W).to(torch.complex128), full_matrices=False)
+    u0 = U_vbc[:, 0].to(smaps.dtype)
+    vbc_smap = torch.einsum("c,chw->hw", u0.conj(), smaps)
+    smaps = smaps * torch.exp(-1j * torch.angle(vbc_smap)).unsqueeze(0)
     # Normalise sum_c |S_c|^2 = 1 everywhere
     rss = torch.sqrt((smaps.abs() ** 2).sum(dim=0, keepdim=True)).clamp(min=1e-12)
     smaps = smaps / rss

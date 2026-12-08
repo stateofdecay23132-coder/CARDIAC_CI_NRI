@@ -309,11 +309,14 @@ def llr_gd_pocs_recon(
     z = x.clone()
     t_fista = 1.0
     step = 0.95
-    sigma2 = max(float(noise_var), 1e-10)
+    # Parameter-free effective variance balancing adjoint thermal noise (sigma^2 / R_eff)
+    # and unmeasured-subspace residual (sigma^2): geometric mean v_eff = sigma^2 / sqrt(R_eff).
+    r_eff = 1.0 / max(float(m_t.float().mean().item()), 0.05)
+    v_eff = max(float(noise_var), 1e-10) / math.sqrt(r_eff)
     for _ in range(max_iter):
         grad = op.normal(z) - Ahy
         sh = (int(rng.integers(0, patch_size)), int(rng.integers(0, patch_size)))
-        x_next, _, _ = llr_gd_denoise_and_div_torch(z - step * grad, noise_var=sigma2, patch_size=patch_size, shift=sh, g_map=g_map)
+        x_next, _, _ = llr_gd_denoise_and_div_torch(z - step * grad, noise_var=v_eff, patch_size=patch_size, shift=sh, g_map=g_map)
         t_next = 0.5 * (1.0 + math.sqrt(1.0 + 4.0 * t_fista * t_fista))
         z = x_next + ((t_fista - 1.0) / t_next) * (x_next - x)
         x = x_next

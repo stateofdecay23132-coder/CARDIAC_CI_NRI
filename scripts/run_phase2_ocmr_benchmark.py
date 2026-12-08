@@ -77,13 +77,16 @@ OCMR_CSV_URL = "https://raw.githubusercontent.com/MRIOSU/OCMR/master/ocmr_data_a
 OCMR_S3_BASE = "https://ocmr.s3.amazonaws.com/data/"
 
 
-def fetch_ocmr_manifest(max_mb: float = 450.0) -> list[dict]:
-    """Query OCMR attributes CSV + S3 sizes for all fs+sym+sax single/compact scans."""
+def fetch_ocmr_manifest(max_mb: float = 650.0, fov_filter: str = "noa") -> list[dict]:
+    """Query OCMR attributes CSV + S3 sizes for fs+sym+sax scans (default: fov='noa', no wrap-around)."""
     csv_txt = urllib.request.urlopen(OCMR_CSV_URL, timeout=20).read().decode("utf-8", errors="replace")
     rows = {
         r["file name"]: r
         for r in csv.DictReader(io.StringIO(csv_txt))
-        if r.get("smp") == "fs" and r.get("ech") == "sym" and r.get("viw") == "sax"
+        if r.get("smp") == "fs"
+        and r.get("ech") == "sym"
+        and r.get("viw") == "sax"
+        and (not fov_filter or r.get("fov") == fov_filter)
     }
     sizes = {}
     token = None
