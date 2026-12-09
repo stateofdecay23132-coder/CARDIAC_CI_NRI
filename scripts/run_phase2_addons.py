@@ -327,27 +327,58 @@ def main():
         k_u, sm_u, x_gt, _, _, _ = prepare_case_whitened(sl.kspace, sl.noise_samples, mask4, device=dev)
         sax_hf_items[fn] = {"k_under": k_u, "mask": mask4, "smaps": sm_u, "x_gt": x_gt}
 
-    fold_models = []
-    for f_idx in range(3):
+    from concurrent.futures import ThreadPoolExecutor
+    import gc
+
+    n_gpus = torch.cuda.device_count() if str(dev).startswith("cuda") and torch.cuda.is_available() else 0
+
+    def _train_one_fold(f_idx: int):
+        f_dev = f"cuda:{f_idx % n_gpus}" if n_gpus >= 2 else dev
         val_set = folds[f_idx]
         trn_files = [fn for fn in (hf_sola + hf_pris) if fn not in val_set]
         trn_items = [sax_hf_items[fn] for fn in trn_files]
         val_items_f = [sax_hf_items[fn] for fn in sorted(val_set)]
-        print(f"\n  Training SAX-VarNet Fold {f_idx+1}/3 on {len(trn_items)} high-field SAX scans (held-out={len(val_set)})...", flush=True)
+        print(f"\n  Training SAX-VarNet Fold {f_idx+1}/3 on {len(trn_items)} high-field SAX scans (held-out={len(val_set)}, device={f_dev})...", flush=True)
         model_f, info_f = train_varnet_2dt(
-            trn_items, num_cascades=6, channels=24, epochs=a.varnet_epochs, lr=2e-3, device=dev, seed=a.seed + f_idx, val_items=val_items_f
+            trn_items, num_cascades=6, channels=24, epochs=a.varnet_epochs, lr=2e-3, device=f_dev, seed=a.seed + f_idx, val_items=val_items_f
         )
-        fold_models.append(model_f.cpu())
-        addons_out["varnet_sax_learning_curves"][f"fold_{f_idx}"] = {
+        model_cpu = model_f.cpu()
+        del model_f
+        if str(f_dev).startswith("cuda"):
+            with torch.cuda.device(f_dev):
+                torch.cuda.empty_cache()
+        return f_idx, model_cpu, {
             "n_train": len(trn_items),
             "held_out_files": sorted(val_set),
             "history": info_f["history"],
             "seconds": round(info_f["seconds"], 1),
         }
+
+    fold_models = [None, None, None]
+    if n_gpus >= 2:
+        print(f"  Using {n_gpus} GPUs in parallel for 3-fold SAX-VarNet training (Folds 1 & 2 simultaneously, then Fold 3)!", flush=True)
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            for f_idx, m_cpu, lc in ex.map(_train_one_fold, [0, 1]):
+                fold_models[f_idx] = m_cpu
+                addons_out["varnet_sax_learning_curves"][f"fold_{f_idx}"] = lc
+                save_ckpt()
+        f_idx, m_cpu, lc = _train_one_fold(2)
+        fold_models[f_idx] = m_cpu
+        addons_out["varnet_sax_learning_curves"][f"fold_{f_idx}"] = lc
         save_ckpt()
+    else:
+        for f_idx in range(3):
+            _, m_cpu, lc = _train_one_fold(f_idx)
+            fold_models[f_idx] = m_cpu
+            addons_out["varnet_sax_learning_curves"][f"fold_{f_idx}"] = lc
+            save_ckpt()
+
     del sax_hf_items
-    if dev == "cuda":
-        torch.cuda.empty_cache()
+    gc.collect()
+    if str(dev).startswith("cuda") and torch.cuda.is_available():
+        for g_i in range(max(n_gpus, 1)):
+            with torch.cuda.device(g_i):
+                torch.cuda.empty_cache()
 
     # Pick 3 strictly reproducible median-representative scans (exact median rank by R8x_vista Heart RSS PSNR)
     rep_files = {}
