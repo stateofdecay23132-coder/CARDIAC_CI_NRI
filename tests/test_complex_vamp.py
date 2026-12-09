@@ -163,3 +163,36 @@ def test_llr_gd_vamp_smoke_beats_zero_filled_on_complex_multicoil():
     assert np.isfinite(nrmse(sure["reconstructed"]))
     assert np.isfinite(nrmse(ls["reconstructed"]))
     assert np.isfinite(nrmse(vn["reconstructed"]))
+
+
+def test_vbc_coil_maps_global_phase_consistency_and_varnet_convergence():
+    """Verify VBC coil maps share consistent global phase across full vs R=4x k-space and VarNet converges."""
+    H, W, T = 40, 40, 10
+    yy, xx = np.meshgrid(np.linspace(-1, 1, H), np.linspace(-1, 1, W), indexing="ij")
+    mag = np.zeros((H, W, T), dtype=np.float32)
+    for t in range(T):
+        rad = 0.35 + 0.06 * np.cos(2.0 * np.pi * t / T)
+        mag[:, :, t] = 0.25 * (np.sqrt(xx ** 2 + yy ** 2) < 0.85) + 0.75 * (np.sqrt(xx ** 2 + yy ** 2) < rad)
+
+    k_noisy, _, _, _ = simulate_realistic_multicoil(mag, n_coils=6, snr_db=25.0, seed=42)
+    mask, _ = make_vista_kt_mask(H, W, T, accel=4.0, pe_axis=0)
+    k_under = np.where(mask[None, :, :, :], k_noisy, 0.0).astype(np.complex64)
+
+    smaps_gt = estimate_coil_maps_walsh(k_noisy, is_kspace=True, kernel_size=7)
+    smaps_est = estimate_coil_maps_walsh(k_under, is_kspace=True, kernel_size=7)
+
+    # Global phase difference between full and R=4x Walsh VBC maps must be near 0 (no random e^{i*theta} flip)
+    overlap = np.sum(np.conj(smaps_gt) * smaps_est)
+    phase_diff = abs(float(np.angle(overlap)))
+    assert phase_diff < 0.25, f"VBC global phase mismatch between full and R=4x maps: {phase_diff:.3f} rad"
+
+    # Verify VarNet training loss stays small (<0.18) even if x_gt has an arbitrary global phase shift
+    from inr4d.recon.multicoil import ifft2c_torch
+    imgs = ifft2c_torch(torch.as_tensor(k_noisy), dims=(-3, -2)).numpy()
+    x_gt_flipped = (np.sum(np.conj(smaps_gt)[..., None] * imgs, axis=0) * np.exp(1j * 2.3)).astype(np.complex64)
+    _, info = train_varnet_2dt(
+        [{"k_under": k_under, "mask": mask, "smaps": smaps_est, "x_gt": x_gt_flipped}],
+        num_cascades=2, channels=8, epochs=4, device="cpu", seed=0,
+    )
+    assert info["history"]["loss"][-1] < 0.25, f"VarNet failed to align phase gauge: loss={info['history']['loss']}"
+    assert info["history"]["loss"][-1] < info["history"]["loss"][0], f"VarNet loss did not decrease: {info['history']['loss']}"

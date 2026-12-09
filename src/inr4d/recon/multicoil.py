@@ -185,8 +185,12 @@ def estimate_coil_maps_walsh(
 
     # Consistent global reference phase via Virtual Body Coil (dominant coil singular vector):
     # avoids phase singularities when coil 0 has a sensitivity null over the heart!
+    # Anchor u0's arbitrary complex SVD phase e^{i*theta} deterministically to its dominant coil
+    # element so fully-sampled and undersampled coil maps share the exact same global phase gauge.
     U_vbc, _, _ = torch.linalg.svd(img_t.reshape(C, H * W).to(torch.complex128), full_matrices=False)
     u0 = U_vbc[:, 0].to(smaps.dtype)
+    c_dom = int(torch.argmax(u0.abs()).item())
+    u0 = u0 * torch.exp(-1j * torch.angle(u0[c_dom]))
     vbc_smap = torch.einsum("c,chw->hw", u0.conj(), smaps)
     smaps = smaps * torch.exp(-1j * torch.angle(vbc_smap)).unsqueeze(0)
     # Normalise sum_c |S_c|^2 = 1 everywhere

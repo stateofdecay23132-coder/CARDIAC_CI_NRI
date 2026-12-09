@@ -110,12 +110,17 @@ def train_varnet_2dt(
     prepared = []
     for it in train_items:
         x0 = kt_linear_multicoil_recon(it["k_under"], it["mask"], it["smaps"], device=dev)
+        x0_t = torch.as_tensor(x0, dtype=torch.complex64)
+        gt_t = torch.as_tensor(it["x_gt"], dtype=torch.complex64)
+        # Align target global phase gauge to x0 (which lives in smaps_est's exact DC gauge)
+        g_phase = torch.angle(torch.sum(x0_t * gt_t.conj()))
+        gt_t = gt_t * torch.exp(1j * g_phase)
         prepared.append({
-            "x0": torch.as_tensor(x0, dtype=torch.complex64),
+            "x0": x0_t,
             "k_under": torch.as_tensor(it["k_under"], dtype=torch.complex64),
             "mask": torch.as_tensor(it["mask"], dtype=torch.bool),
             "smaps": torch.as_tensor(it["smaps"], dtype=torch.complex64),
-            "x_gt": torch.as_tensor(it["x_gt"], dtype=torch.complex64),
+            "x_gt": gt_t,
         })
 
     t0 = time.time()
