@@ -681,26 +681,27 @@ def kt_pca_multicoil_recon(
     V = torch.flip(V, dims=[1])  # [T, T], columns are principal temporal modes
 
     if n_basis is None:
-        # Automatic rank selection retaining 99.2% of ACS temporal energy (bounded in [3, max(T//2, 4)])
+        # Pedersen et al. (MRM 2009) Wiener-weighted temporal PCA: retain dominant PCs with
+        # smooth eigenvalue-weighted Wiener shrinkage w_k = lambda_k / (lambda_k + alpha * lambda_max)
+        # so dynamic cardiac modes are preserved while noisy tail modes are damped cleanly.
         cum = torch.cumsum(eigvals, dim=0) / eigvals.sum().clamp(min=1e-12)
-        k_auto = int((cum < 0.992).sum().item()) + 1
-        K = min(max(k_auto, 3), max(T // 2, 4), T)
+        k_auto = int((cum < 0.999).sum().item()) + 1
+        K = min(max(k_auto, 6), max(T // 2, 6), T)
+        w = (eigvals[:K] / (eigvals[:K] + 1e-4 * eigvals[0].clamp(min=1e-12))).to(torch.complex64)
     else:
         K = min(max(int(n_basis), 1), T)
+        w = (eigvals[:K] / (eigvals[:K] + 1e-4 * eigvals[0].clamp(min=1e-12))).to(torch.complex64)
 
     V_K = V[:, :K].to(torch.complex64)  # [T, K]
-    P_t = V_K @ V_K.conj().T            # [T, T] orthogonal temporal subspace projector
+    P_t = (V_K * w.unsqueeze(0)) @ V_K.conj().T  # [T, T] Wiener-weighted temporal PCA operator
 
-    # 2. Projected FISTA onto temporal PCA subspace with multi-coil SENSE DC
+    # 2. Projected FISTA onto Wiener-weighted temporal PCA basis with multi-coil SENSE DC
     x = torch.as_tensor(kt_linear_multicoil_recon(k_under, mask, smaps, device=dev), dtype=torch.complex64, device=dev)
-    x = torch.matmul(x, P_t)
     z = x.clone()
     t_fista = 1.0
     step = 0.95
-    # Mild Tikhonov damping proportional to noise_var for stability at R=8x/12x
-    lam_reg = 0.005 * math.sqrt(max(float(noise_var), 1e-10))
     for _ in range(max_iter):
-        u = z - step * (op.normal(z) - Ahy + lam_reg * z)
+        u = z - step * (op.normal(z) - Ahy)
         x_next = torch.matmul(u, P_t)
         t_next = 0.5 * (1.0 + math.sqrt(1.0 + 4.0 * t_fista * t_fista))
         z = x_next + ((t_fista - 1.0) / t_next) * (x_next - x)

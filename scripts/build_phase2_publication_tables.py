@@ -131,7 +131,8 @@ def main():
         "",
         f"- **Primary Clinical Solver:** `LLR-GD-FISTA` (`~1.46 s/slice` on T4 GPU) | **Exact Zero-Heuristic RMT Bound:** `LLR-GD-VAMP` (exact complex Stein divergence + 2-probe Hutchinson multi-coil trace, zero $v_{{\\text{{eff}}}}$ heuristic).",
         f"- **Scope Honesty:** Single-vendor multi-field Siemens (`0.55T Free.Max`, `1.5T Avanto/Sola`, `3.0T Prisma`); `{raw.get('n_excluded_ali', 8)}` `fov=ali` scans excluded from single-map SENSE primary table and evaluated separately in Table S1 (2-map ESPIRiT Soft-SENSE).",
-        f"- **Statistical Rigor:** ONE Global Holm–Bonferroni family across all `{len(primary_raw_ps)}` primary comparisons (`all_test` × 4 regimes vs `{ref}`), reporting **Paired Δ [95% Bootstrap CI]**, Win Rate, Cohen's $d$, and **Phase MAE (rad)**.",
+        f"- **Statistical Rigor (Explicit Global Holm–Bonferroni Family):** ONE single global family of `m = {len(primary_raw_ps)}` null hypotheses = every comparator method vs. the single pre-specified reference solver (`{ref}`) across all 4 regimes (`R4x_vista, R8x_vista, R12x_vista, R4x_vd`) on `all_test` (`n = {len(records)}`). Stratified tables (High-Field, Low-Field, ZS-SSL) are exploratory.",
+        "- **Artifact Provenance:** Core 11 baselines on `n = 36` are read verbatim from locked `phase2_ocmr_raw.json` (not re-run); `kt_pca` and `unrolled_varnet_sax` are strictly additive on the exact same 36 files, masks, and seeds via `phase2_addons.json`.",
         "",
     ]
 
@@ -243,6 +244,27 @@ def main():
                     f"{hi['llr_gd_vamp_nog']:.4f} / {lo['llr_gd_vamp_nog']:.4f} | "
                     f"{hi['llr_gd_vamp']:.4f} / {lo['llr_gd_vamp']:.4f} |"
                 )
+            lines.append("")
+
+        if addons.get("varnet_sax_learning_curves"):
+            lines.append("## Table S4: SAX-Trained `UnrolledVarNet2Dt` 3-Fold CV Learning Curves (Random Init Epoch 0 vs Converged Best Val; Note: n=12 Train Scans/Fold Limitation)")
+            lines.append("| Fold | n_train / n_val | Epoch 0 (Random Init) Train / Val | Best Val Loss | Final Train Loss | Time (s) |")
+            lines.append("|---|---:|---:|---:|---:|---:|")
+            for fk, fv in addons["varnet_sax_learning_curves"].items():
+                h = fv["history"]
+                e0_tr = h["loss"][0] if h.get("loss") else float("nan")
+                e0_va = h["val_loss"][0] if h.get("val_loss") else float("nan")
+                best_va = min(h["val_loss"]) if h.get("val_loss") else float("nan")
+                fin_tr = h["loss"][-1] if h.get("loss") else float("nan")
+                lines.append(f"| `{fk}` | {fv['n_train']} / {len(fv['held_out_files'])} | {e0_tr:.4f} / {e0_va:.4f} | {best_va:.4f} | {fin_tr:.4f} | {fv['seconds']:.1f} |")
+            lines.append("")
+
+        if addons.get("representative_selection"):
+            lines.append("## Table S5: Reproducible Median-Representative Figure Selection (Zero Cherry-Picking)")
+            lines.append("| Field | Selected Scan | Selection Criterion & Exact Rank | R8x FISTA Heart RSS PSNR |")
+            lines.append("|---|---|---|---:|")
+            for fg, rv in addons["representative_selection"].items():
+                lines.append(f"| {fg} | `{rv['file']}` | {rv['rank']} | {rv['psnr_r8x_fista']:.2f} dB |")
             lines.append("")
 
     os.makedirs(a.out_dir, exist_ok=True)

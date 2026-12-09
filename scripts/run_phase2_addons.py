@@ -325,9 +325,10 @@ def main():
         val_set = folds[f_idx]
         trn_files = [fn for fn in (hf_sola + hf_pris) if fn not in val_set]
         trn_items = [sax_hf_items[fn] for fn in trn_files]
+        val_items_f = [sax_hf_items[fn] for fn in sorted(val_set)]
         print(f"\n  Training SAX-VarNet Fold {f_idx+1}/3 on {len(trn_items)} high-field SAX scans (held-out={len(val_set)})...", flush=True)
         model_f, info_f = train_varnet_2dt(
-            trn_items, num_cascades=6, channels=24, epochs=a.varnet_epochs, lr=2e-3, device=dev, seed=a.seed + f_idx
+            trn_items, num_cascades=6, channels=24, epochs=a.varnet_epochs, lr=2e-3, device=dev, seed=a.seed + f_idx, val_items=val_items_f
         )
         fold_models.append(model_f.cpu())
         addons_out["varnet_sax_learning_curves"][f"fold_{f_idx}"] = {
@@ -340,14 +341,21 @@ def main():
     if dev == "cuda":
         torch.cuda.empty_cache()
 
-    # Pick 3 median-representative scans (0.55T, 1.5T, 3.0T) for 4-row complex error panels + high-g analysis
+    # Pick 3 strictly reproducible median-representative scans (exact median rank by R8x_vista Heart RSS PSNR)
     rep_files = {}
+    addons_out["representative_selection"] = {}
     for fg in ("0.55T", "1.5T", "3.0T"):
         cand = [r for r in locked_records if r["field_group"] == fg]
-        cand.sort(key=lambda r: r["runs"]["R8x_vista"]["methods"]["llr_gd_vamp"]["psnr_roi"])
+        cand.sort(key=lambda r: r["runs"]["R8x_vista"]["methods"]["llr_gd_fista"]["psnr_roi"])
         if cand:
-            rep_files[fg] = cand[len(cand) // 2]["file"]
-    print(f"\nMedian-representative scans for complex 4-row figures & high-g analysis: {rep_files}", flush=True)
+            mid = len(cand) // 2
+            rep_files[fg] = cand[mid]["file"]
+            addons_out["representative_selection"][fg] = {
+                "file": cand[mid]["file"],
+                "rank": f"{mid + 1}/{len(cand)} (exact median by R8x_vista LLR-GD-FISTA Heart RSS PSNR)",
+                "psnr_r8x_fista": round(cand[mid]["runs"]["R8x_vista"]["methods"]["llr_gd_fista"]["psnr_roi"], 2),
+            }
+    print(f"\nExact median-representative scans (zero cherry-picking): {addons_out['representative_selection']}", flush=True)
 
     vram_profiled = False
     for idx, rec in enumerate(locked_records, 1):

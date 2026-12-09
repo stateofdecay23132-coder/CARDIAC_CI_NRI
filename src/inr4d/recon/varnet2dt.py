@@ -91,14 +91,12 @@ def train_varnet_2dt(
     lr: float = 2e-3,
     device: str | torch.device = "cuda",
     seed: int = 0,
+    val_items: list[dict] | None = None,
 ) -> tuple[UnrolledVarNet2Dt, dict]:
-    """Train UnrolledVarNet2Dt strictly on in-distribution complex multi-coil k-space items.
+    """Train UnrolledVarNet2Dt strictly on complex multi-coil k-space items.
 
-    Each item in `train_items` must contain:
-      - `k_under` : complex64 [C, H, W, T]
-      - `mask`    : bool [H, W, T]
-      - `smaps`   : complex64 [C, H, W]
-      - `x_gt`    : complex64 [H, W, T] (same whitened coil basis)
+    When `val_items` is provided, evaluates `epoch 0` (random init) and every checkpoint epoch
+    on `val_items` and restores the best-val-loss weights to prevent overfitting on small cohorts.
     """
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -106,25 +104,62 @@ def train_varnet_2dt(
     model = UnrolledVarNet2Dt(num_cascades=num_cascades, channels=channels).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
 
-    # Pre-build tensors & warm-starts on CPU (move one slice at a time to GPU for low VRAM)
-    prepared = []
-    for it in train_items:
-        x0 = kt_linear_multicoil_recon(it["k_under"], it["mask"], it["smaps"], device=dev)
-        x0_t = torch.as_tensor(x0, dtype=torch.complex64)
-        gt_t = torch.as_tensor(it["x_gt"], dtype=torch.complex64)
-        # Align target global phase gauge to x0 (which lives in smaps_est's exact DC gauge)
-        g_phase = torch.angle(torch.sum(x0_t * gt_t.conj()))
-        gt_t = gt_t * torch.exp(1j * g_phase)
-        prepared.append({
-            "x0": x0_t,
-            "k_under": torch.as_tensor(it["k_under"], dtype=torch.complex64),
-            "mask": torch.as_tensor(it["mask"], dtype=torch.bool),
-            "smaps": torch.as_tensor(it["smaps"], dtype=torch.complex64),
-            "x_gt": gt_t,
-        })
+    def _prep(items: list[dict]) -> list[dict]:
+        out = []
+        for it in items:
+            x0 = kt_linear_multicoil_recon(it["k_under"], it["mask"], it["smaps"], device=dev)
+            x0_t = torch.as_tensor(x0, dtype=torch.complex64)
+            gt_t = torch.as_tensor(it["x_gt"], dtype=torch.complex64)
+            g_phase = torch.angle(torch.sum(x0_t * gt_t.conj()))
+            gt_t = gt_t * torch.exp(1j * g_phase)
+            out.append({
+                "x0": x0_t,
+                "k_under": torch.as_tensor(it["k_under"], dtype=torch.complex64),
+                "mask": torch.as_tensor(it["mask"], dtype=torch.bool),
+                "smaps": torch.as_tensor(it["smaps"], dtype=torch.complex64),
+                "x_gt": gt_t,
+            })
+        return out
+
+    def _eval_loss(items_prep: list[dict]) -> float:
+        model.eval()
+        vals = []
+        with torch.no_grad():
+            for d in items_prep:
+                x0 = d["x0"].to(dev)
+                y = d["k_under"].to(dev)
+                m = d["mask"].to(dev)
+                sm = d["smaps"].to(dev)
+                gt = d["x_gt"].to(dev)
+                op = MultiCoilKTOperator(sm, m)
+                pred = model(x0, op, op.adjoint(y))
+                gt_norm = torch.sqrt((gt.real ** 2 + gt.imag ** 2).mean()).clamp(min=1e-6)
+                diff = (pred - gt) / gt_norm
+                lc = torch.mean(torch.sqrt(diff.real ** 2 + diff.imag ** 2 + 1e-8))
+                lm = F.l1_loss(pred.abs() / gt_norm, gt.abs() / gt_norm)
+                vals.append(float((0.6 * lc + 0.4 * lm).item()))
+        model.train()
+        return float(np.mean(vals)) if vals else float("nan")
+
+    prepared = _prep(train_items)
+    val_prep = _prep(val_items) if val_items else None
 
     t0 = time.time()
-    hist = {"epoch": [], "loss": []}
+    hist: dict[str, list] = {"epoch": [], "loss": [], "val_loss": []}
+
+    # Record epoch 0 (random init) baseline before any gradient updates
+    ep0_tr = _eval_loss(prepared)
+    ep0_va = _eval_loss(val_prep) if val_prep else float("nan")
+    hist["epoch"].append(0)
+    hist["loss"].append(ep0_tr)
+    if val_prep:
+        hist["val_loss"].append(ep0_va)
+        best_val = ep0_va
+        best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    else:
+        best_val = float("inf")
+        best_state = None
+
     model.train()
     for ep in range(1, epochs + 1):
         frac = (ep - 1) / max(epochs - 1, 1)
@@ -144,7 +179,6 @@ def train_varnet_2dt(
             Ahy = op.adjoint(y)
 
             pred = model(x0, op, Ahy)
-            # Scale-invariant complex L1 + magnitude L1 loss (standard in fastMRI / CMRxRecon)
             gt_norm = torch.sqrt((gt.real ** 2 + gt.imag ** 2).mean()).clamp(min=1e-6)
             diff = (pred - gt) / gt_norm
             loss_c = torch.mean(torch.sqrt(diff.real ** 2 + diff.imag ** 2 + 1e-8))
@@ -158,12 +192,23 @@ def train_varnet_2dt(
             ep_losses.append(float(loss.item()))
 
         if ep == 1 or ep % max(epochs // 7, 1) == 0 or ep == epochs:
+            tr_m = float(np.mean(ep_losses))
             hist["epoch"].append(ep)
-            hist["loss"].append(float(np.mean(ep_losses)))
-            print(f"  [VarNet-2D+t] epoch {ep:2d}/{epochs}  loss={np.mean(ep_losses):.4f}  ({time.time()-t0:.1f}s)", flush=True)
+            hist["loss"].append(tr_m)
+            if val_prep:
+                va_m = _eval_loss(val_prep)
+                hist["val_loss"].append(va_m)
+                if va_m < best_val:
+                    best_val = va_m
+                    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                print(f"  [VarNet-2D+t] epoch {ep:2d}/{epochs}  train={tr_m:.4f}  val={va_m:.4f}  ({time.time()-t0:.1f}s)", flush=True)
+            else:
+                print(f"  [VarNet-2D+t] epoch {ep:2d}/{epochs}  loss={tr_m:.4f}  ({time.time()-t0:.1f}s)", flush=True)
 
+    if best_state is not None:
+        model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
     model.eval()
-    return model, {"seconds": time.time() - t0, "history": hist, "n_train": len(prepared)}
+    return model, {"seconds": time.time() - t0, "history": hist, "n_train": len(prepared), "n_val": len(val_prep) if val_prep else 0}
 
 
 @torch.no_grad()

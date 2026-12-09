@@ -2,7 +2,8 @@
 
 - **Primary Clinical Solver:** `LLR-GD-FISTA` (`~1.46 s/slice` on T4 GPU) | **Exact Zero-Heuristic RMT Bound:** `LLR-GD-VAMP` (exact complex Stein divergence + 2-probe Hutchinson multi-coil trace, zero $v_{\text{eff}}$ heuristic).
 - **Scope Honesty:** Single-vendor multi-field Siemens (`0.55T Free.Max`, `1.5T Avanto/Sola`, `3.0T Prisma`); `8` `fov=ali` scans excluded from single-map SENSE primary table and evaluated separately in Table S1 (2-map ESPIRiT Soft-SENSE).
-- **Statistical Rigor:** ONE Global Holm–Bonferroni family across all `40` primary comparisons (`all_test` × 4 regimes vs `llr_gd_fista`), reporting **Paired Δ [95% Bootstrap CI]**, Win Rate, Cohen's $d$, and **Phase MAE (rad)**.
+- **Statistical Rigor (Explicit Global Holm–Bonferroni Family):** ONE single global family of `m = 40` null hypotheses = every comparator method vs. the single pre-specified reference solver (`llr_gd_fista`) across all 4 regimes (`R4x_vista, R8x_vista, R12x_vista, R4x_vd`) on `all_test` (`n = 36`). Stratified tables (High-Field, Low-Field, ZS-SSL) are exploratory.
+- **Artifact Provenance:** Core 11 baselines on `n = 36` are read verbatim from locked `phase2_ocmr_raw.json` (not re-run); `kt_pca` and `unrolled_varnet_sax` are strictly additive on the exact same 36 files, masks, and seeds via `phase2_addons.json`.
 
 ## Table 1 (Primary Endpoint, Global Holm–Bonferroni): All Held-Out `fov=noa` SAX Scans (n = 36)
 
