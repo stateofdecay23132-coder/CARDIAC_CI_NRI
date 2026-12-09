@@ -188,3 +188,131 @@ def varnet_2dt_recon(
         "reconstructed": pred.detach().cpu().numpy().astype(np.complex64),
         "seconds": time.time() - t0,
     }
+
+
+def zs_ssl_recon(
+    k_under: np.ndarray,
+    mask: np.ndarray,
+    smaps: np.ndarray,
+    num_cascades: int = 4,
+    channels: int = 16,
+    steps: int = 45,
+    lr: float = 3e-3,
+    device: str | torch.device = "cuda",
+    seed: int = 0,
+) -> dict:
+    """Zero-Shot Self-Supervised Learning (ZS-SSL, Yaman et al. MRM 2022) scan-specific DL baseline.
+
+    Requires ZERO external training data: partitions the observed mask M into a held-out
+    k-space validation set Gamma (15% of outer lines for early stopping) and remaining Omega,
+    then at each step splits Omega = Theta U Lambda (keeping ACS in Theta) and trains an
+    unrolled physics-guided `UnrolledVarNet2Dt` to predict Lambda from Theta.
+    """
+    t0 = time.time()
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    dev = torch.device(device)
+
+    C, H, W, T = k_under.shape
+    m_np = np.asarray(mask, dtype=bool)
+    # Identify acquired non-ACS (ky, t) entries (assume pe_axis=0)
+    center = H // 2
+    acs_half = max(2, min(6, H // 24))
+    acs_mask = np.zeros_like(m_np, dtype=bool)
+    acs_mask[max(0, center - acs_half) : min(H, center + acs_half), :, :] = True
+    outer_obs = m_np & (~acs_mask)
+
+    # Fixed 15% validation split Gamma from outer acquired (ky, t) lines
+    outer_kt = outer_obs[:, 0, :]
+    obs_coords = np.argwhere(outer_kt)
+    n_val = max(1, int(round(0.15 * len(obs_coords))))
+    perm = rng.permutation(len(obs_coords))
+    val_coords = obs_coords[perm[:n_val]]
+    trn_coords = obs_coords[perm[n_val:]]
+
+    gamma_mask = np.zeros_like(m_np, dtype=bool)
+    for ky, tt in val_coords:
+        gamma_mask[ky, :, tt] = True
+    omega_mask = m_np & (~gamma_mask)
+
+    y_full = torch.as_tensor(k_under, dtype=torch.complex64, device=dev)
+    sm_t = torch.as_tensor(smaps, dtype=torch.complex64, device=dev)
+    m_full_t = torch.as_tensor(m_np, dtype=torch.bool, device=dev)
+    m_omega_t = torch.as_tensor(omega_mask, dtype=torch.bool, device=dev)
+    m_gamma_t = torch.as_tensor(gamma_mask, dtype=torch.bool, device=dev)
+
+    op_full = MultiCoilKTOperator(sm_t, m_full_t)
+    op_omega = MultiCoilKTOperator(sm_t, m_omega_t)
+    op_gamma = MultiCoilKTOperator(sm_t, m_gamma_t)
+
+    y_omega = torch.where(m_omega_t.unsqueeze(0), y_full, torch.zeros_like(y_full))
+    y_gamma = torch.where(m_gamma_t.unsqueeze(0), y_full, torch.zeros_like(y_full))
+    Ahy_omega = op_omega.adjoint(y_omega)
+    x0_omega = torch.as_tensor(
+        kt_linear_multicoil_recon(y_omega.cpu().numpy(), omega_mask, smaps, device=dev),
+        dtype=torch.complex64,
+        device=dev,
+    )
+
+    model = UnrolledVarNet2Dt(num_cascades=num_cascades, channels=channels).to(dev)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+
+    best_val = float("inf")
+    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+    n_lam = max(1, int(round(0.30 * len(trn_coords))))
+
+    model.train()
+    for st in range(1, steps + 1):
+        # Random disjoint split Omega = Theta U Lambda (ACS always stays in Theta)
+        p_tr = rng.permutation(len(trn_coords))
+        lam_coords = trn_coords[p_tr[:n_lam]]
+        lam_mask = np.zeros_like(m_np, dtype=bool)
+        for ky, tt in lam_coords:
+            lam_mask[ky, :, tt] = True
+        theta_mask = omega_mask & (~lam_mask)
+
+        m_th = torch.as_tensor(theta_mask, dtype=torch.bool, device=dev)
+        m_la = torch.as_tensor(lam_mask, dtype=torch.bool, device=dev)
+        y_th = torch.where(m_th.unsqueeze(0), y_full, torch.zeros_like(y_full))
+        y_la = torch.where(m_la.unsqueeze(0), y_full, torch.zeros_like(y_full))
+
+        op_th = MultiCoilKTOperator(sm_t, m_th)
+        op_la = MultiCoilKTOperator(sm_t, m_la)
+        x0_th = op_th.adjoint(y_th) if st % 3 == 0 else x0_omega
+
+        pred = model(x0_th, op_th, op_th.adjoint(y_th))
+        pred_la = op_la.forward(pred)
+        diff = pred_la - y_la
+        denom = torch.sqrt((y_la.real ** 2 + y_la.imag ** 2).sum()).clamp(min=1e-6)
+        loss_l2 = torch.sqrt((diff.real ** 2 + diff.imag ** 2).sum() + 1e-8) / denom
+        loss_l1 = (diff.abs().sum()) / (y_la.abs().sum().clamp(min=1e-6))
+        loss = 0.5 * loss_l2 + 0.5 * loss_l1
+
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+
+        if st == 1 or st % 5 == 0 or st == steps:
+            model.eval()
+            with torch.no_grad():
+                val_pred = model(x0_omega, op_omega, Ahy_omega)
+                vdiff = op_gamma.forward(val_pred) - y_gamma
+                vloss = float(torch.sqrt((vdiff.real ** 2 + vdiff.imag ** 2).sum() + 1e-8).item())
+                if vloss < best_val:
+                    best_val = vloss
+                    best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+            model.train()
+
+    # Final inference on FULL observed k-space M using best early-stopped weights
+    model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
+    model.eval()
+    with torch.no_grad():
+        x0_full = torch.as_tensor(kt_linear_multicoil_recon(k_under, m_np, smaps, device=dev), dtype=torch.complex64, device=dev)
+        rec = model(x0_full, op_full, op_full.adjoint(y_full))
+
+    return {
+        "reconstructed": rec.detach().cpu().numpy().astype(np.complex64),
+        "seconds": time.time() - t0,
+        "best_val_kspace_l2": best_val,
+    }

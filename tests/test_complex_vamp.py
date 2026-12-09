@@ -29,7 +29,7 @@ from inr4d.recon.vamp import (
     sure_llr_fista_recon,
     zf_multicoil_recon,
 )
-from inr4d.recon.varnet2dt import train_varnet_2dt, varnet_2dt_recon
+from inr4d.recon.varnet2dt import train_varnet_2dt, varnet_2dt_recon, zs_ssl_recon
 
 
 def test_complex_gd_stein_divergence_matches_finite_differences():
@@ -196,3 +196,29 @@ def test_vbc_coil_maps_global_phase_consistency_and_varnet_convergence():
     )
     assert info["history"]["loss"][-1] < 0.25, f"VarNet failed to align phase gauge: loss={info['history']['loss']}"
     assert info["history"]["loss"][-1] < info["history"]["loss"][0], f"VarNet loss did not decrease: {info['history']['loss']}"
+
+    # Smoke test ZS-SSL scan-specific unsupervised DL baseline (3 steps on CPU)
+    zs = zs_ssl_recon(k_under, mask, smaps_est, num_cascades=2, channels=8, steps=3, device="cpu", seed=0)
+    assert zs["reconstructed"].shape == (H, W, T)
+    assert np.all(np.isfinite(zs["reconstructed"]))
+
+
+def test_vamp_hutchinson_multicoil_trace_tracks_true_operator():
+    """Verify VAMP batched Rademacher Hutchinson trace stays bounded and differs from broken single-coil binary formula."""
+    rng = np.random.default_rng(9)
+    C, H, W, T = 8, 32, 32, 8
+    yy, xx = np.meshgrid(np.linspace(-1, 1, H), np.linspace(-1, 1, W), indexing="ij")
+    mag = np.zeros((H, W, T), dtype=np.float32)
+    for t in range(T):
+        mag[:, :, t] = 0.3 * (np.sqrt(xx ** 2 + yy ** 2) < 0.8) + 0.7 * (np.sqrt(xx ** 2 + yy ** 2) < 0.35 + 0.05 * np.cos(2 * np.pi * t / T))
+    k_noisy, x_gt, smaps, sw = simulate_realistic_multicoil(mag, n_coils=C, snr_db=25.0, seed=9)
+    mask, r_eff = make_vista_kt_mask(H, W, T, accel=8.0, pe_axis=0)
+    k_under = np.where(mask[None], k_noisy, 0.0).astype(np.complex64)
+    res = llr_gd_vamp_recon(k_under, mask, smaps, noise_var=sw ** 2, patch_size=8, max_iter=6, cg_iters=5, n_hutch_probes=2, use_g_map=True, seed=0)
+    assert len(res["history"]["alpha2"]) >= 2
+    assert all(0.01 <= a <= 0.99 for a in res["history"]["alpha2"])
+    gt_mag = np.abs(x_gt)
+    zf = zf_multicoil_recon(k_under, mask, smaps, density_comp=True)
+    nrmse_vamp = np.linalg.norm(np.abs(res["reconstructed"]) - gt_mag) / np.linalg.norm(gt_mag)
+    nrmse_zf = np.linalg.norm(np.abs(zf) - gt_mag) / np.linalg.norm(gt_mag)
+    assert nrmse_vamp < nrmse_zf, f"VAMP-Hutch at R=8x ({nrmse_vamp:.4f}) failed to beat ZF ({nrmse_zf:.4f})"

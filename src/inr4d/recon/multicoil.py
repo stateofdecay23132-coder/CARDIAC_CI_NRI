@@ -74,17 +74,15 @@ def prewhiten_multicoil_kspace(
     if noise_samples is not None and noise_samples.size >= C * 16:
         N_mat = np.asarray(noise_samples, dtype=np.complex128).reshape(C, -1)
     else:
-        ch = max(4, int(round(H * corner_frac)))
-        cw = max(4, int(round(W * corner_frac)))
-        corners = np.concatenate([
-            k[:, :ch, :cw, :].reshape(C, -1),
-            k[:, :ch, -cw:, :].reshape(C, -1),
-            k[:, -ch:, :cw, :].reshape(C, -1),
-            k[:, -ch:, -cw:, :].reshape(C, -1),
+        # Use outer readout |k_x| margins across ALL acquired k_y lines (1D Cartesian readout is
+        # always 100% sampled, giving 5,000-10,000+ noise samples even at R=12x vs ~400 in 4 corners)
+        ew = max(4, int(round(W * min(corner_frac, 0.10))))
+        edges = np.concatenate([
+            k[:, :, :ew, :].reshape(C, -1),
+            k[:, :, -ew:, :].reshape(C, -1),
         ], axis=1)
-        # Keep non-zero measured samples (in case k-space is already masked)
-        nz = np.sum(np.abs(corners) ** 2, axis=0) > 1e-24
-        N_mat = corners[:, nz] if np.sum(nz) >= C * 8 else corners
+        nz = np.sum(np.abs(edges) ** 2, axis=0) > 1e-24
+        N_mat = edges[:, nz] if np.sum(nz) >= C * 8 else edges
 
     N_mat = N_mat - N_mat.mean(axis=1, keepdims=True)
     n_pts = max(N_mat.shape[1] - 1, 1)
@@ -104,21 +102,19 @@ def prewhiten_multicoil_kspace(
 
     # Critical Siemens/ISMRMRD safeguard: when noise_samples comes from a separate noise prescan,
     # its ADC receiver gain / dwell time can differ by 3-10x from the imaging readout!
-    # Keep the exact off-diagonal coil decorrelation from Psi^{-1/2}, but ALWAYS calibrate the
-    # scalar noise variance to the actual whitened outer k-space corners so E[|noise|^2] == 1.0!
+    # Keep the exact off-diagonal coil decorrelation from Psi^{-1/2}, and calibrate the scalar
+    # noise variance against outer readout |k_x| edges across ALL acquired k_y lines (thousands of
+    # samples even at R=12x) so E[|noise|^2] == 1.0!
     if noise_samples is not None:
-        ch = max(4, int(round(H * corner_frac)))
-        cw = max(4, int(round(W * corner_frac)))
+        ew = max(4, int(round(W * min(corner_frac, 0.10))))
         wc = np.concatenate([
-            k_white[:, :ch, :cw, :].reshape(C, -1),
-            k_white[:, :ch, -cw:, :].reshape(C, -1),
-            k_white[:, -ch:, :cw, :].reshape(C, -1),
-            k_white[:, -ch:, -cw:, :].reshape(C, -1),
+            k_white[:, :, :ew, :].reshape(C, -1),
+            k_white[:, :, -ew:, :].reshape(C, -1),
         ], axis=1)
         nz = np.sum(np.abs(wc) ** 2, axis=0) > 1e-24
         wc_nz = wc[:, nz] if np.sum(nz) >= C * 8 else wc
         if wc_nz.size > 0:
-            # Robust median-based scalar calibration (immune to occasional corner signal leakage)
+            # Robust median-based scalar calibration (immune to occasional signal leakage)
             # For circular CN(0, sigma^2), median(|z|^2) = sigma^2 * ln(2)
             med_pow = float(np.median(np.abs(wc_nz) ** 2))
             corner_var = med_pow / math.log(2.0)
