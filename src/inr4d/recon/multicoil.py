@@ -488,17 +488,30 @@ def estimate_espirit_2maps(
     r0, c0 = H // 2 - ks // 2, W // 2 - ks // 2
     pad_k[:, :, r0 : r0 + ks, c0 : c0 + ks] = ker
     g_img = ifft2c_torch(pad_k, dims=(-2, -1)) * math.sqrt(float(H * W)) / float(ks)
-    g_hw = g_img.permute(2, 3, 0, 1)  # [H, W, K, C]
-    M = torch.matmul(g_hw.conj().transpose(-2, -1), g_hw)
-    eigvals, eigvecs = torch.linalg.eigh(M)
-    eigvals = torch.flip(eigvals, dims=[-1]).real
-    eigvecs = torch.flip(eigvecs, dims=[-1])
+    # Compute local C x C ESPIRiT operator M(x,y) = sum_k g_k^H g_k in small row chunks on CPU
+    # to avoid cuSOLVER's 24+ GiB workspace blowup on large batched (H*W x C x C) eigh for C >= 24!
+    eigvals_chunks = []
+    eigvecs_chunks = []
+    chunk_rows = 8
+    for r_start in range(0, H, chunk_rows):
+        r_end = min(H, r_start + chunk_rows)
+        g_chunk = g_img[:, :, r_start:r_end, :].permute(2, 3, 0, 1).to(torch.complex64)  # [ch, W, K, C]
+        M_chunk = torch.matmul(g_chunk.conj().transpose(-2, -1), g_chunk).cpu()          # [ch, W, C, C] (<30 MB)
+        ev_c, evec_c = torch.linalg.eigh(M_chunk)
+        eigvals_chunks.append(ev_c[..., -2:].flip(dims=[-1]).real)
+        eigvecs_chunks.append(evec_c[..., -2:].flip(dims=[-1]))
+        del g_chunk, M_chunk, ev_c, evec_c
+    eigvals = torch.cat(eigvals_chunks, dim=0).to(dev)  # [H, W, 2]
+    eigvecs = torch.cat(eigvecs_chunks, dim=0).to(dev)  # [H, W, C, 2]
+    del g_img, pad_k, eigvals_chunks, eigvecs_chunks
+    if dev.type == "cuda":
+        torch.cuda.empty_cache()
 
     img_avg = ifft2c_torch(torch.as_tensor(k_avg, dtype=torch.complex64, device=dev), dims=(-2, -1))
     U_vbc, _, _ = torch.linalg.svd(img_avg.reshape(C, H * W).to(torch.complex128), full_matrices=False)
     u0 = U_vbc[:, 0]
     c_dom = int(torch.argmax(u0.abs()).item())
-    u0 = u0 * torch.exp(-1j * torch.angle(u0[c_dom]))
+    u0 = (u0 * torch.exp(-1j * torch.angle(u0[c_dom]))).to(eigvecs.dtype)
 
     s_list = []
     for m_idx in range(2):

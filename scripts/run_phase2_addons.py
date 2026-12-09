@@ -243,6 +243,12 @@ def main():
         "high_g_analysis": [],
         "vram_mb": {},
     }
+    out_json = os.path.join(a.out, "phase2_addons.json")
+
+    def save_ckpt():
+        addons_out["elapsed_min"] = round((time.time() - t_all) / 60.0, 2)
+        with open(out_json, "w", encoding="utf-8") as f:
+            json.dump(addons_out, f, indent=2)
 
     if a.local_smoke:
         # Ultra-fast local verification of every single add-on code path
@@ -297,6 +303,7 @@ def main():
         }
         best_c = max(cmap.keys(), key=lambda ck: float(np.mean(cmap[ck])))
         print(f"  R={rk}x best c={best_c} ({np.mean(cmap[best_c]):.2f} dB) | curve: " + " ".join(f"{ck}:{np.mean(vs):.2f}" for ck, vs in cmap.items()), flush=True)
+    save_ckpt()
 
     # ------------------------------------------------------------------
     # A & B. Run k-t PCA + 3-Fold Strictly Out-of-Sample SAX-Trained VarNet on ALL 36 Locked Scans
@@ -337,6 +344,7 @@ def main():
             "history": info_f["history"],
             "seconds": round(info_f["seconds"], 1),
         }
+        save_ckpt()
     del sax_hf_items
     if dev == "cuda":
         torch.cuda.empty_cache()
@@ -442,6 +450,8 @@ def main():
                 addons_out["high_g_analysis"].append(g_entry)
 
         print(f"  [{idx:2d}/36] {fn:18s} | R8x: ktPCA={addons_out['kt_pca_by_file'][fn]['R8x_vista']['psnr_roi']:5.2f} | SAX-VarNet={addons_out['varnet_sax_cv_by_file'][fn]['R8x_vista']['psnr_roi']:5.2f} | Locked VAMP={rec['runs']['R8x_vista']['methods']['llr_gd_vamp']['psnr_roi']:5.2f} dB", flush=True)
+        if idx % 4 == 0 or idx == len(locked_records):
+            save_ckpt()
         if a.cleanup_downloads and os.path.exists(fpath):
             os.remove(fpath)
 
@@ -467,44 +477,47 @@ def main():
         _, H, W, T = sl.kspace.shape
         entry = {"file": fn, "scanner": scn, "field_T": sl.meta["field_T"], "shape": list(sl.meta["shape"]), "regimes": {}}
         for rkey, accel in (("R4x_vista", 4.0), ("R8x_vista", 8.0)):
-            mask, r_eff = make_vista_kt_mask(H, W, T, accel=accel, pe_axis=0)
-            k_u, sm_1, x_gt, imgs_gt, roi_box, v_n = prepare_case_whitened(sl.kspace, sl.noise_samples, mask, device=dev)
-            maps2, esp_info = estimate_espirit_2maps(k_u, acs_ky=16, acs_kx=24, ksize=5, device=dev)
+            try:
+                mask, r_eff = make_vista_kt_mask(H, W, T, accel=accel, pe_axis=0)
+                k_u, sm_1, x_gt, imgs_gt, roi_box, v_n = prepare_case_whitened(sl.kspace, sl.noise_samples, mask, device=dev)
+                maps2, esp_info = estimate_espirit_2maps(k_u, acs_ky=16, acs_kx=24, ksize=5, device=dev)
 
-            r_su1 = sure_llr_fista_recon(k_u, mask, sm_1, noise_var=v_n, patch_size=a.patch_size, max_iter=30, use_g_map=False, device=dev, seed=a.seed)["reconstructed"]
-            r_gf1 = llr_gd_fista_recon(k_u, mask, sm_1, noise_var=v_n, patch_size=a.patch_size, max_iter=30, use_g_map=False, device=dev, seed=a.seed)["reconstructed"]
-            r_vp1 = llr_gd_vamp_recon(k_u, mask, sm_1, noise_var=v_n, patch_size=a.patch_size, max_iter=16, use_g_map=True, device=dev, seed=a.seed)["reconstructed"]
-            res_s2 = soft_sense_llr_gd_fista_recon(k_u, mask, maps2, noise_var=v_n, patch_size=a.patch_size, max_iter=30, device=dev, seed=a.seed)
+                r_su1 = sure_llr_fista_recon(k_u, mask, sm_1, noise_var=v_n, patch_size=a.patch_size, max_iter=30, use_g_map=False, device=dev, seed=a.seed)["reconstructed"]
+                r_gf1 = llr_gd_fista_recon(k_u, mask, sm_1, noise_var=v_n, patch_size=a.patch_size, max_iter=30, use_g_map=False, device=dev, seed=a.seed)["reconstructed"]
+                r_vp1 = llr_gd_vamp_recon(k_u, mask, sm_1, noise_var=v_n, patch_size=a.patch_size, max_iter=16, use_g_map=True, device=dev, seed=a.seed)["reconstructed"]
+                res_s2 = soft_sense_llr_gd_fista_recon(k_u, mask, maps2, noise_var=v_n, patch_size=a.patch_size, max_iter=30, device=dev, seed=a.seed)
 
-            # Evaluate 2-map Soft-SENSE in exact multi-coil RSS space
-            gt_rss = np.sqrt(np.sum(np.abs(imgs_gt) ** 2, axis=0))
-            rc2_rss = np.sqrt(np.sum(np.abs(res_s2["coil_imgs"]) ** 2, axis=0))
-            peak = max(float(np.percentile(gt_rss, 99.5)), 1e-8)
-            r0, r1, c0, c1, _, _ = roi_box
-            mse2 = float(np.mean(((rc2_rss[r0:r1, c0:c1, :] - gt_rss[r0:r1, c0:c1, :]) / peak) ** 2))
-            psnr_s2 = float(-10.0 * math.log10(max(mse2, 1e-12)))
+                gt_rss = np.sqrt(np.sum(np.abs(imgs_gt) ** 2, axis=0))
+                rc2_rss = np.sqrt(np.sum(np.abs(res_s2["coil_imgs"]) ** 2, axis=0))
+                peak = max(float(np.percentile(gt_rss, 99.5)), 1e-8)
+                r0, r1, c0, c1, _, _ = roi_box
+                mse2 = float(np.mean(((rc2_rss[r0:r1, c0:c1, :] - gt_rss[r0:r1, c0:c1, :]) / peak) ** 2))
+                psnr_s2 = float(-10.0 * math.log10(max(mse2, 1e-12)))
 
-            m_su1 = compute_metrics_rss(r_su1, x_gt, sm_1, imgs_gt, roi_box)["psnr_roi"]
-            m_gf1 = compute_metrics_rss(r_gf1, x_gt, sm_1, imgs_gt, roi_box)["psnr_roi"]
-            m_vp1 = compute_metrics_rss(r_vp1, x_gt, sm_1, imgs_gt, roi_box)["psnr_roi"]
-            entry["regimes"][rkey] = {
-                "r_eff": round(float(r_eff), 2),
-                "espirit_info": esp_info,
-                "psnr_1map_sure": round(m_su1, 2),
-                "psnr_1map_gd_fista": round(m_gf1, 2),
-                "psnr_1map_gd_vamp": round(m_vp1, 2),
-                "psnr_2map_espirit_gd_fista": round(psnr_s2, 2),
-                "delta_2map_vs_1map_fista": round(psnr_s2 - m_gf1, 2),
-            }
-            print(f"  [ali] {fn:18s} ({scn:11s}) {rkey}: 1map-SURE={m_su1:5.2f} | 1map-FISTA={m_gf1:5.2f} | 1map-VAMP={m_vp1:5.2f} | 2map-ESPIRiT-FISTA={psnr_s2:5.2f} (Δ={psnr_s2-m_gf1:+.2f} dB, ACS={esp_info['avail_acs_ky']})", flush=True)
+                m_su1 = compute_metrics_rss(r_su1, x_gt, sm_1, imgs_gt, roi_box)["psnr_roi"]
+                m_gf1 = compute_metrics_rss(r_gf1, x_gt, sm_1, imgs_gt, roi_box)["psnr_roi"]
+                m_vp1 = compute_metrics_rss(r_vp1, x_gt, sm_1, imgs_gt, roi_box)["psnr_roi"]
+                entry["regimes"][rkey] = {
+                    "r_eff": round(float(r_eff), 2),
+                    "espirit_info": esp_info,
+                    "psnr_1map_sure": round(m_su1, 2),
+                    "psnr_1map_gd_fista": round(m_gf1, 2),
+                    "psnr_1map_gd_vamp": round(m_vp1, 2),
+                    "psnr_2map_espirit_gd_fista": round(psnr_s2, 2),
+                    "delta_2map_vs_1map_fista": round(psnr_s2 - m_gf1, 2),
+                }
+                print(f"  [ali] {fn:18s} ({scn:11s}) {rkey}: 1map-SURE={m_su1:5.2f} | 1map-FISTA={m_gf1:5.2f} | 1map-VAMP={m_vp1:5.2f} | 2map-ESPIRiT-FISTA={psnr_s2:5.2f} (Δ={psnr_s2-m_gf1:+.2f} dB, ACS={esp_info['avail_acs_ky']})", flush=True)
+            except Exception as e:
+                print(f"  !! [ali] {fn} {rkey} failed: {e}", flush=True)
+            finally:
+                if dev == "cuda":
+                    torch.cuda.empty_cache()
         addons_out["ali_ablation"].append(entry)
+        save_ckpt()
         if a.cleanup_downloads and os.path.exists(fpath):
             os.remove(fpath)
 
-    addons_out["elapsed_min"] = round((time.time() - t_all) / 60.0, 2)
-    out_json = os.path.join(a.out, "phase2_addons.json")
-    with open(out_json, "w", encoding="utf-8") as f:
-        json.dump(addons_out, f, indent=2)
+    save_ckpt()
     print(f"\nDONE! Saved Phase 2 Add-Ons ({addons_out['elapsed_min']:.1f} min) -> {out_json}", flush=True)
 
 
