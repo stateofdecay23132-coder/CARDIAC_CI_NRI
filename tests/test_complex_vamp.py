@@ -7,7 +7,9 @@ import torch
 
 from inr4d.recon.multicoil import (
     MultiCoilKTOperator,
+    MultiCoilSoftSENSEOperator,
     estimate_coil_maps_walsh,
+    estimate_espirit_2maps,
     make_vd_kt_mask,
     make_vista_kt_mask,
     prewhiten_multicoil_kspace,
@@ -21,6 +23,7 @@ from inr4d.recon.stein_gd import (
 from inr4d.recon.vamp import (
     cs_kt_fft_fista_recon,
     kt_linear_multicoil_recon,
+    kt_pca_multicoil_recon,
     llr_fista_recon,
     llr_gd_fista_recon,
     llr_gd_pocs_recon,
@@ -222,3 +225,31 @@ def test_vamp_hutchinson_multicoil_trace_tracks_true_operator():
     nrmse_vamp = np.linalg.norm(np.abs(res["reconstructed"]) - gt_mag) / np.linalg.norm(gt_mag)
     nrmse_zf = np.linalg.norm(np.abs(zf) - gt_mag) / np.linalg.norm(gt_mag)
     assert nrmse_vamp < nrmse_zf, f"VAMP-Hutch at R=8x ({nrmse_vamp:.4f}) failed to beat ZF ({nrmse_zf:.4f})"
+
+
+def test_kt_pca_and_2map_soft_sense_operator():
+    """Verify k-t PCA beats ZF and 2-map ESPIRiT Soft-SENSE satisfies exact adjoint test."""
+    rng = np.random.default_rng(17)
+    C, H, W, T = 6, 32, 32, 8
+    yy, xx = np.meshgrid(np.linspace(-1, 1, H), np.linspace(-1, 1, W), indexing="ij")
+    mag = np.zeros((H, W, T), dtype=np.float32)
+    for t in range(T):
+        mag[:, :, t] = 0.3 * (np.sqrt(xx ** 2 + yy ** 2) < 0.8) + 0.7 * (np.sqrt(xx ** 2 + yy ** 2) < 0.35 + 0.06 * np.cos(2 * np.pi * t / T))
+    k_noisy, x_gt, smaps, sw = simulate_realistic_multicoil(mag, n_coils=C, snr_db=24.0, seed=17)
+    mask, _ = make_vista_kt_mask(H, W, T, accel=4.0, pe_axis=0)
+    k_under = np.where(mask[None], k_noisy, 0.0).astype(np.complex64)
+
+    res_pca = kt_pca_multicoil_recon(k_under, mask, smaps, noise_var=sw ** 2, max_iter=20)
+    zf = zf_multicoil_recon(k_under, mask, smaps, density_comp=True)
+    gt_mag = np.abs(x_gt)
+    assert np.linalg.norm(np.abs(res_pca["reconstructed"]) - gt_mag) < np.linalg.norm(np.abs(zf) - gt_mag)
+
+    # 2-map ESPIRiT + Soft-SENSE exact adjoint test <Ax, y> == <x, A^H y>
+    maps2, info = estimate_espirit_2maps(k_under, acs_ky=12, acs_kx=16, ksize=4)
+    assert maps2.shape == (2, C, H, W)
+    op2 = MultiCoilSoftSENSEOperator(torch.as_tensor(maps2), torch.as_tensor(mask))
+    x2 = torch.complex(torch.randn(2, H, W, T), torch.randn(2, H, W, T))
+    y = torch.complex(torch.randn(C, H, W, T), torch.randn(C, H, W, T))
+    lhs = torch.sum(op2.forward(x2).conj() * y)
+    rhs = torch.sum(x2.conj() * op2.adjoint(y))
+    assert abs(lhs.item() - rhs.item()) / max(abs(lhs.item()), 1e-8) < 1e-5

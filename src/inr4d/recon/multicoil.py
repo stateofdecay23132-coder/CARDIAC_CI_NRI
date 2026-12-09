@@ -431,3 +431,115 @@ def simulate_realistic_multicoil(
     noise = (rng.normal(0.0, 1.0, k_clean.shape) + 1j * rng.normal(0.0, 1.0, k_clean.shape)) * (sigma_w / math.sqrt(2.0))
     k_noisy = (k_clean + noise).astype(np.complex64)
     return k_noisy, x_gt, smaps, float(sigma_w)
+
+
+def estimate_espirit_2maps(
+    k_under_4d: np.ndarray,
+    acs_ky: int = 16,
+    acs_kx: int = 24,
+    ksize: int = 5,
+    svd_thresh: float = 0.02,
+    eig_thresh: float = 0.80,
+    device: str | torch.device = "cpu",
+) -> tuple[np.ndarray, dict]:
+    """Pure-PyTorch 2-map ESPIRiT Soft-SENSE (Uecker et al., MRM 2014) for `fov=ali` aliasing ablation.
+
+    Checks contiguous central ACS availability first; returns `(maps [2, C, H, W], info_dict)`.
+    Map 0 is the primary sensitivity map everywhere; Map 1 is active only where the 2nd
+    ESPIRiT eigenvalue exceeds `eig_thresh` (spatial wrap-around aliasing regions).
+    """
+    dev = torch.device(device)
+    C, H, W, T = k_under_4d.shape
+    hits = (np.abs(k_under_4d) > 0).sum(axis=-1)
+    k_avg = k_under_4d.sum(axis=-1) / np.maximum(hits, 1)
+
+    # Measure contiguous sampled central ky lines in k_avg
+    cy, cx = H // 2, W // 2
+    ky_sampled = (np.abs(k_avg[:, :, cx]).sum(axis=0) > 0)
+    top = cy
+    while top > 0 and ky_sampled[top - 1]:
+        top -= 1
+    bot = cy
+    while bot < H - 1 and ky_sampled[bot + 1]:
+        bot += 1
+    avail_acs_ky = int(bot - top + 1)
+
+    eff_ky = min(acs_ky, avail_acs_ky)
+    eff_kx = min(acs_kx, W)
+    if eff_ky < ksize + 2:
+        # Insufficient ACS for ESPIRiT: fall back cleanly to 1-map Walsh + zero 2nd map
+        s1 = estimate_coil_maps_walsh(k_under_4d, is_kspace=True, kernel_size=9, device=dev)
+        maps = np.stack([s1, np.zeros_like(s1)], axis=0)
+        return maps.astype(np.complex64), {"avail_acs_ky": avail_acs_ky, "espirit_used": False, "ali_pixel_frac": 0.0}
+
+    hy, hx = eff_ky // 2, eff_kx // 2
+    acs = k_avg[:, cy - hy : cy + hy, cx - hx : cx + hx]
+    _, Ay, Ax = acs.shape
+    ks = min(ksize, Ay - 1, Ax - 1)
+
+    patches = [acs[:, r : r + ks, c : c + ks].reshape(-1) for r in range(Ay - ks + 1) for c in range(Ax - ks + 1)]
+    A_cal = torch.as_tensor(np.stack(patches, axis=0), dtype=torch.complex128, device=dev)
+    _, s, Vh = torch.linalg.svd(A_cal, full_matrices=False)
+    n_sig = max(1, int((s > svd_thresh * s[0]).sum().item()))
+    V_sig = Vh[:n_sig]
+
+    ker = V_sig.reshape(n_sig, C, ks, ks).conj().flip(dims=(-2, -1))
+    pad_k = torch.zeros((n_sig, C, H, W), dtype=torch.complex128, device=dev)
+    r0, c0 = H // 2 - ks // 2, W // 2 - ks // 2
+    pad_k[:, :, r0 : r0 + ks, c0 : c0 + ks] = ker
+    g_img = ifft2c_torch(pad_k, dims=(-2, -1)) * math.sqrt(float(H * W)) / float(ks)
+    g_hw = g_img.permute(2, 3, 0, 1)  # [H, W, K, C]
+    M = torch.matmul(g_hw.conj().transpose(-2, -1), g_hw)
+    eigvals, eigvecs = torch.linalg.eigh(M)
+    eigvals = torch.flip(eigvals, dims=[-1]).real
+    eigvecs = torch.flip(eigvecs, dims=[-1])
+
+    img_avg = ifft2c_torch(torch.as_tensor(k_avg, dtype=torch.complex64, device=dev), dims=(-2, -1))
+    U_vbc, _, _ = torch.linalg.svd(img_avg.reshape(C, H * W).to(torch.complex128), full_matrices=False)
+    u0 = U_vbc[:, 0]
+    c_dom = int(torch.argmax(u0.abs()).item())
+    u0 = u0 * torch.exp(-1j * torch.angle(u0[c_dom]))
+
+    s_list = []
+    for m_idx in range(2):
+        vm = eigvecs[:, :, :, m_idx].permute(2, 0, 1)
+        em = eigvals[:, :, m_idx]
+        vbc_p = torch.einsum("c,chw->hw", u0.conj(), vm)
+        vm = vm * torch.exp(-1j * torch.angle(vbc_p)).unsqueeze(0)
+        if m_idx == 0:
+            vm = vm / torch.sqrt((vm.abs() ** 2).sum(dim=0, keepdim=True)).clamp(min=1e-12)
+        else:
+            soft_w = ((em - eig_thresh) / max(1.0 - eig_thresh, 1e-3)).clamp(0.0, 1.0)
+            vm = vm * soft_w.unsqueeze(0)
+        s_list.append(vm.to(torch.complex64))
+
+    maps_np = torch.stack(s_list, dim=0).detach().cpu().numpy().astype(np.complex64)
+    ali_frac = float((eigvals[:, :, 1] > eig_thresh).float().mean().item())
+    return maps_np, {"avail_acs_ky": avail_acs_ky, "espirit_used": True, "ali_pixel_frac": round(ali_frac, 4)}
+
+
+class MultiCoilSoftSENSEOperator:
+    """2-map ESPIRiT Soft-SENSE operator A([x1, x2]) = M * FFT2c(S1*x1 + S2*x2)."""
+
+    def __init__(self, smaps_2: torch.Tensor, mask: torch.Tensor):
+        # smaps_2: [M_maps, C, H, W], mask: [H, W, T]
+        self.smaps = smaps_2
+        self.smaps_conj = smaps_2.conj()
+        self.mask = mask
+        self.M, self.C, self.H, self.W = smaps_2.shape
+        self.T = mask.shape[2]
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x: [M, H, W, T] -> [C, H, W, T]
+        cx = (self.smaps.unsqueeze(-1) * x.unsqueeze(1)).sum(dim=0)
+        k = fft2c_torch(cx, dims=(-3, -2))
+        return torch.where(self.mask.unsqueeze(0), k, torch.zeros_like(k))
+
+    def adjoint(self, y: torch.Tensor) -> torch.Tensor:
+        # y: [C, H, W, T] -> [M, H, W, T]
+        ym = torch.where(self.mask.unsqueeze(0), y, torch.zeros_like(y))
+        imgs = ifft2c_torch(ym, dims=(-3, -2))
+        return (self.smaps_conj.unsqueeze(-1) * imgs.unsqueeze(0)).sum(dim=1)
+
+    def normal(self, x: torch.Tensor) -> torch.Tensor:
+        return self.adjoint(self.forward(x))
